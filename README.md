@@ -54,23 +54,36 @@ A full-stack stock analysis application that visualizes live stock data with int
 git clone https://cnb.cool/nognight/YuruiStocks.git
 cd YuruiStocks
 
-# Install dependencies
+# Install dependencies (npm workspaces installs web + api)
 npm install
 ```
 
 ### Configuration
 
-Create a `.env` file in the project root and configure the following:
+Create an `.env` file inside the `api` module and configure the following:
 
 ```env
 # Your NIM API key for AI analysis
 NIM_API_KEY=your_nim_api_key
 ```
 
+To switch to a different LLM provider (any OpenAI-compatible provider), set:
+
+```env
+# Provider name: "nim" (default) or any other OpenAI-compatible provider
+LLM_PROVIDER=nim
+
+# Optional custom base URL (defaults to NIM endpoint for "nim" provider)
+# LLM_BASE_URL=
+
+# Optional model override
+# LLM_MODEL=
+```
+
 ### Running the Web
 
 ```bash
-npm run dev
+npm run dev --workspace=web
 ```
 
 Open [http://localhost:3000](http://localhost:3000) to view the web dashboard with stock charts.
@@ -78,10 +91,29 @@ Open [http://localhost:3000](http://localhost:3000) to view the web dashboard wi
 ### Running the API
 
 ```bash
-npm run api
+npm run dev --workspace=api
 ```
 
-The API server will be available and clients can fetch the latest stock data by stock code.
+The API server will be available on [http://localhost:3001](http://localhost:3001) and clients can fetch the latest stock data by stock code.
+
+### Running both from the root
+
+```bash
+npm run dev
+```
+
+### Project Structure
+
+```
+YuruiStocks
+├── package.json          # npm workspaces (web + api)
+├── web/                  # React + Next.js module
+│   ├── package.json      # dev / build / start scripts
+│   └── app/              # Next.js app router
+└── api/                  # Hono.js module
+    ├── package.json      # dev / build / start scripts
+    └── src/              # Hono server (yahoo-finance2 + OpenAI client)
+```
 
 ## 🔌 API Usage
 
