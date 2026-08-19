@@ -1,8 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { authed } from "../../lib/api";
+import { authed, API_BASE_URL } from "../../lib/api";
 import type { Watchlist } from "../../components/WatchlistPicker";
+import CombinationChart, {
+  type ComparisonSeries
+} from "../../components/CombinationChart";
 
 interface ProfileResponse {
   authenticated?: boolean;
@@ -38,6 +41,12 @@ export default function ProfilePage() {
   const [newMark, setNewMark] = useState("");
   const [stockInput, setStockInput] = useState<Record<string, string>>({});
   const [renaming, setRenaming] = useState<Record<string, boolean>>({});
+
+  // per-watchlist combination chart state
+  const [chartOpen, setChartOpen] = useState<Record<string, boolean>>({});
+  const [chartData, setChartData] = useState<Record<string, ComparisonSeries[]>>({});
+  const [chartLoading, setChartLoading] = useState<Record<string, boolean>>({});
+  const [chartError, setChartError] = useState<Record<string, string | null>>({});
 
   const loadAll = useCallback(async () => {
     const meRes = await authed<ProfileResponse>("/api/auth/me");
@@ -137,6 +146,45 @@ export default function ProfilePage() {
       setStockInput((s) => ({ ...s, [id]: "" }));
     } else {
       setMessage(res.data?.error || "Failed to add stock");
+    }
+  }
+
+  async function toggleCombinationChart(wl: Watchlist) {
+    const id = wl.id;
+    const next = !chartOpen[id];
+    setChartOpen((o) => ({ ...o, [id]: next }));
+    if (!next) return;
+
+    if (wl.stocks.length === 0) {
+      setChartError((e) => ({
+        ...e,
+        [id]: "This watchlist is empty — add some stocks first."
+      }));
+      return;
+    }
+    if (chartData[id] && chartData[id].length > 0) return; // already loaded
+
+    setChartLoading((l) => ({ ...l, [id]: true }));
+    setChartError((e) => ({ ...e, [id]: null }));
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/api/stocks/compare?codes=${encodeURIComponent(
+          wl.stocks.join(",")
+        )}&days=120`
+      );
+      const body = await res.json();
+      if (!res.ok) {
+        setChartError((e) => ({ ...e, [id]: body.error || "Failed to load chart" }));
+      } else {
+        setChartData((d) => ({ ...d, [id]: body.series || [] }));
+        if (!body.series || body.series.length === 0) {
+          setChartError((e) => ({ ...e, [id]: "No data available for these stocks." }));
+        }
+      }
+    } catch {
+      setChartError((e) => ({ ...e, [id]: "Failed to fetch combined chart." }));
+    } finally {
+      setChartLoading((l) => ({ ...l, [id]: false }));
     }
   }
 
@@ -424,6 +472,66 @@ export default function ProfilePage() {
                 ADD
               </button>
             </div>
+
+            {/* Combination chart for all stocks in this watchlist */}
+            <div
+              style={{
+                display: "flex",
+                gap: "0.4rem",
+                marginTop: "0.7rem",
+                borderTop: "2px solid var(--border)",
+                paddingTop: "0.7rem"
+              }}
+            >
+              <button
+                className="pixel-btn"
+                style={{ fontSize: "0.5rem", padding: "0.4rem 0.6rem" }}
+                onClick={() => toggleCombinationChart(wl)}
+              >
+                {chartOpen[wl.id]
+                  ? "▼ HIDE COMBINED CHART"
+                  : "◮ SHOW COMBINED CHART"}
+              </button>
+            </div>
+
+            {chartOpen[wl.id] && (
+              <div
+                className="pixel-panel"
+                style={{
+                  marginTop: "0.7rem",
+                  padding: "0.9rem",
+                  background: "var(--bg-dark)"
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    marginBottom: "0.6rem",
+                    fontSize: "0.55rem",
+                    color: "var(--accent)"
+                  }}
+                >
+                  <span>▦ COMBINED CHART ({wl.stocks.length} STOCKS)</span>
+                  <span>INDEX 100 · 120D</span>
+                </div>
+                {chartLoading[wl.id] ? (
+                  <div style={{ textAlign: "center", padding: "1.5rem" }}>
+                    <span className="blink">LOADING COMBINED CHART...</span>
+                  </div>
+                ) : chartError[wl.id] ? (
+                  <div style={{ color: "var(--down)", fontSize: "0.6rem" }}>
+                    ⚠ {chartError[wl.id]}
+                  </div>
+                ) : chartData[wl.id] && chartData[wl.id].length > 0 ? (
+                  <CombinationChart series={chartData[wl.id]} />
+                ) : (
+                  <div style={{ fontSize: "0.6rem", color: "var(--accent-2)" }}>
+                    No chart data.
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ))}
 

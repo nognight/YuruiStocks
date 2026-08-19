@@ -2,7 +2,11 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { config } from "./config.js";
 import { createLlmClient } from "./llm/client.js";
-import { getStockQuote, getStockHistory } from "./services/stocks.js";
+import {
+  getStockQuote,
+  getStockHistory,
+  getComparisonHistory
+} from "./services/stocks.js";
 import { authRoutes, type AuthEnv } from "./auth/index.js";
 import { profileRoutes } from "./profile/index.js";
 
@@ -21,6 +25,7 @@ app.get("/", (c) => {
       "/api/stocks/:code",
       "/api/stocks/:code/history",
       "/api/stocks/:code/analysis",
+      "/api/stocks/compare?codes=AAPL,NVDA",
       "/api/auth/login",
       "/api/auth/:provider",
       "/api/auth/:provider/callback",
@@ -54,6 +59,27 @@ app.get("/api/stocks/:code/history", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return c.json({ error: message }, 404);
+  }
+});
+
+// GET /api/stocks/compare?codes=AAPL,NVDA&days=120
+// Normalized (index=100) overlay history for several stocks on one chart.
+app.get("/api/stocks/compare", async (c) => {
+  const raw = c.req.query("codes") || "";
+  const codes = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (codes.length === 0) {
+    return c.json({ error: "Missing ?codes=AAPL,NVDA query parameter." }, 400);
+  }
+  const days = Math.min(Math.max(Number(c.req.query("days") || 90), 5), 365);
+  try {
+    const series = await getComparisonHistory(codes, days);
+    return c.json({ series, days });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return c.json({ error: message }, 500);
   }
 });
 

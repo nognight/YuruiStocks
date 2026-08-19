@@ -92,3 +92,62 @@ export async function getStockHistory(
     points
   };
 }
+
+/**
+ * A single normalized series for one stock, used to overlay multiple stocks
+ * on a single "combination" chart.
+ */
+export interface ComparisonSeries {
+  code: string;
+  name: string;
+  currency: string;
+  /** Index values where the first point is normalized to 100. */
+  points: {
+    date: string;
+    /** percentage value relative to the first close (100 = first close). */
+    value: number;
+  }[];
+}
+
+/**
+ * Fetches historical closes for several stock codes and normalizes each
+ * series to a common baseline (first close = 100) so they can be overlaid on
+ * the same chart regardless of absolute price.
+ *
+ * @param codes   comma-separated or array of stock codes.
+ * @param days    number of trailing trading days (defaults to 90).
+ * @returns list of normalized comparison series (only those with data).
+ */
+export async function getComparisonHistory(
+  codes: string[],
+  days = 90
+): Promise<ComparisonSeries[]> {
+  const unique = Array.from(new Set(codes.map((c) => c.trim().toUpperCase()))).filter(
+    Boolean
+  );
+  const series: ComparisonSeries[] = [];
+
+  for (const code of unique) {
+    try {
+      const history = await getStockHistory(code, days);
+      const closes = history.points.map((p) => p.close);
+      const base = closes[0];
+      if (!closes.length || base === 0) continue;
+
+      series.push({
+        code: history.code,
+        name: history.code,
+        currency: history.currency,
+        points: history.points.map((p) => ({
+          date: p.date,
+          value: (p.close / base) * 100
+        }))
+      });
+    } catch {
+      // Skip individual stocks that fail to load so one bad ticker doesn't
+      // break the whole combination chart.
+    }
+  }
+
+  return series;
+}
