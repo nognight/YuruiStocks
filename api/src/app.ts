@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { config } from "./config.js";
+import { loadConfig } from "./config.js";
 import { createLlmClient } from "./llm/client.js";
 import {
   getStockQuote,
@@ -11,7 +11,9 @@ import { authRoutes, type AuthEnv } from "./auth/index.js";
 import { profileRoutes } from "./profile/index.js";
 
 const app = new Hono<{ Bindings: AuthEnv }>();
-const llm = createLlmClient();
+
+const envMap = (env: AuthEnv) =>
+  env as unknown as Record<string, string | undefined>;
 
 app.use("*", cors());
 
@@ -35,6 +37,28 @@ app.get("/", (c) => {
       "/api/user-settings"
     ]
   });
+});
+
+// GET /api/stocks/compare?codes=AAPL,NVDA&days=120
+// Normalized (index=100) overlay history for several stocks on one chart.
+// Registered before /api/stocks/:code so "compare" isn't treated as a ticker.
+app.get("/api/stocks/compare", async (c) => {
+  const raw = c.req.query("codes") || "";
+  const codes = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (codes.length === 0) {
+    return c.json({ error: "Missing ?codes=AAPL,NVDA query parameter." }, 400);
+  }
+  const days = Math.min(Math.max(Number(c.req.query("days") || 90), 5), 365);
+  try {
+    const series = await getComparisonHistory(codes, days);
+    return c.json({ series, days });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return c.json({ error: message }, 500);
+  }
 });
 
 // GET /api/stocks/:code — latest quote by stock code
@@ -62,30 +86,10 @@ app.get("/api/stocks/:code/history", async (c) => {
   }
 });
 
-// GET /api/stocks/compare?codes=AAPL,NVDA&days=120
-// Normalized (index=100) overlay history for several stocks on one chart.
-app.get("/api/stocks/compare", async (c) => {
-  const raw = c.req.query("codes") || "";
-  const codes = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (codes.length === 0) {
-    return c.json({ error: "Missing ?codes=AAPL,NVDA query parameter." }, 400);
-  }
-  const days = Math.min(Math.max(Number(c.req.query("days") || 90), 5), 365);
-  try {
-    const series = await getComparisonHistory(codes, days);
-    return c.json({ series, days });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return c.json({ error: message }, 500);
-  }
-});
-
 // GET /api/stocks/:code/analysis — AI-generated investment advice
 app.get("/api/stocks/:code/analysis", async (c) => {
   const code = c.req.param("code");
+  const cfg = loadConfig(envMap(c.env));
   try {
     const quote = await getStockQuote(code);
     const systemPrompt =
@@ -111,7 +115,7 @@ app.get("/api/stocks/:code/analysis", async (c) => {
     // trend is optional; ignore failures
   }
 
-  const advice = await llm.chat([
+    const advice = await createLlmClient(envMap(c.env)).chat([
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt + trend }
     ]);
@@ -120,7 +124,7 @@ app.get("/api/stocks/:code/analysis", async (c) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return c.json(
-      { error: `AI analysis failed (provider: ${config.llmProvider}): ${message}` },
+      { error: `AI analysis failed (provider: ${cfg.llmProvider}): ${message}` },
       500
     );
   }

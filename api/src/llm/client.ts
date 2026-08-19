@@ -1,5 +1,5 @@
 import { OpenAI } from "openai";
-import { config } from "../config.js";
+import { loadConfig, type Config } from "../config.js";
 
 export interface LlmClient {
   chat(messages: { role: "system" | "user"; content: string }[]): Promise<string>;
@@ -17,7 +17,7 @@ export class OpenAiLlmClient implements LlmClient {
   private client: OpenAI;
   private model: string;
 
-  constructor() {
+  constructor(config: Config) {
     const baseURL = config.llmBaseUrl || undefined;
     const apiKey = config.nimApiKey || "not-set";
 
@@ -39,7 +39,15 @@ export class OpenAiLlmClient implements LlmClient {
   }
 }
 
-/** Factory used to swap the LLM implementation if other providers are added later. */
-export function createLlmClient(): LlmClient {
-  return new OpenAiLlmClient();
+/**
+ * Factory used to swap the LLM implementation if other providers are added later.
+ *
+ * Accepts an optional env bindings object (e.g. `c.env` from a Worker fetch
+ * handler). When omitted, it falls back to the local process environment, which
+ * is what the Node.js dev server uses.
+ */
+export function createLlmClient(
+  env?: Record<string, string | undefined>
+): LlmClient {
+  return new OpenAiLlmClient(loadConfig(env));
 }

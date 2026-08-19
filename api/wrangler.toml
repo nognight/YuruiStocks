@@ -1,7 +1,7 @@
 name = "yuruistocks-api"
 main = "src/worker.ts"
 compatibility_date = "2024-09-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "nodejs_compat_populate_process_env"]
 
 # Routes the worker at /api/* on your custom domain.
 # Replace <your-domain> with your actual domain, or remove to use a *.workers.dev URL.
@@ -17,7 +17,7 @@ compatibility_flags = ["nodejs_compat"]
 [[d1_databases]]
 binding = "DB"
 database_name = "yuruistocks-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "a20838d0-4626-48d8-8417-cea0d42fd673"
 
 # ---- KV namespace (hot login sessions, 7-day TTL) ---------------------------
 # Create it once with:
@@ -25,14 +25,16 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 # then paste the generated id below.
 [[kv_namespaces]]
 binding = "SESSIONS"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+id = "7cc2d60a00774e09b82a3cfae76f8fed"
+preview_id = "8ab040201463490d9fb63a39253e9e33"
 
 # Environment variables (non-secret configuration).
 [vars]
 LLM_PROVIDER = "nim"
+LLM_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 # Used to build OAuth redirect_uri. Set to your public API base URL in prod
 # (e.g. https://yuruistocks-api.your-subdomain.workers.dev). Defaults to localhost.
-# PUBLIC_BASE_URL = "https://yuruistocks-api.your-subdomain.workers.dev"
+PUBLIC_BASE_URL = "https://yuruistocks-api.nognight.workers.dev"
 
 # OAuth client ids / app ids can be set as non-secret vars:
 # OAUTH_GOOGLE_CLIENT_ID  = "google-client-id.apps.googleusercontent.com"

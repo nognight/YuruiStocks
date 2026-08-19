@@ -58,6 +58,31 @@ export function authRoutes(): Hono<{ Bindings: AuthEnv }> {
     });
   });
 
+  // GET /api/auth/me — returns the current session user, if any.
+  // Registered before /:provider so "me" isn't treated as a provider name.
+  router.get("/me", async (c) => {
+    const sessionId = readSessionCookie(c.req.header("cookie"));
+    if (!sessionId) return c.json({ authenticated: false, user: null });
+    const store = createSessionStore(c.env.DB, c.env.SESSIONS);
+    const session = await store.get(sessionId);
+    if (!session) return c.json({ authenticated: false, user: null });
+    return c.json({ authenticated: true, user: session.user });
+  });
+
+  // POST /api/auth/logout — destroys the current session.
+  router.post("/logout", async (c) => {
+    const sessionId = readSessionCookie(c.req.header("cookie"));
+    if (sessionId) {
+      const store = createSessionStore(c.env.DB, c.env.SESSIONS);
+      await store.destroy(sessionId);
+    }
+    c.header(
+      "Set-Cookie",
+      `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
+    );
+    return c.json({ ok: true });
+  });
+
   // GET /api/auth/:provider — starts the OAuth2 authorization-code flow.
   router.get("/:provider", async (c) => {
     const provider = c.req.param("provider") as OAuthProvider;
@@ -159,30 +184,6 @@ export function authRoutes(): Hono<{ Bindings: AuthEnv }> {
       const message = err instanceof Error ? err.message : "Unknown error";
       return c.json({ error: message }, 500);
     }
-  });
-
-  // GET /api/auth/me — returns the current session user, if any.
-  router.get("/me", async (c) => {
-    const sessionId = readSessionCookie(c.req.header("cookie"));
-    if (!sessionId) return c.json({ authenticated: false, user: null });
-    const store = createSessionStore(c.env.DB, c.env.SESSIONS);
-    const session = await store.get(sessionId);
-    if (!session) return c.json({ authenticated: false, user: null });
-    return c.json({ authenticated: true, user: session.user });
-  });
-
-  // POST /api/auth/logout — destroys the current session.
-  router.post("/logout", async (c) => {
-    const sessionId = readSessionCookie(c.req.header("cookie"));
-    if (sessionId) {
-      const store = createSessionStore(c.env.DB, c.env.SESSIONS);
-      await store.destroy(sessionId);
-    }
-    c.header(
-      "Set-Cookie",
-      `${SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`
-    );
-    return c.json({ ok: true });
   });
 
   return router;

@@ -55,7 +55,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   }
 
   // GET /api/watchlists
-  router.get("/", async (c) => {
+  router.get("/watchlists", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const lists = await listWatchlists(c.env.DB, userId);
@@ -63,7 +63,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // POST /api/watchlists  { mark }
-  router.post("/", async (c) => {
+  router.post("/watchlists", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const body = await c.req.json().catch(() => ({}));
@@ -73,7 +73,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // GET /api/watchlists/:id
-  router.get("/:id", async (c) => {
+  router.get("/watchlists/:id", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const wl = await getWatchlist(c.env.DB, userId, c.req.param("id"));
@@ -82,7 +82,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // PATCH /api/watchlists/:id  { mark }
-  router.patch("/:id", async (c) => {
+  router.patch("/watchlists/:id", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const body = await c.req.json().catch(() => ({}));
@@ -94,7 +94,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // DELETE /api/watchlists/:id
-  router.delete("/:id", async (c) => {
+  router.delete("/watchlists/:id", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const ok = await deleteWatchlist(c.env.DB, userId, c.req.param("id"));
@@ -103,7 +103,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // POST /api/watchlists/:id/stocks  { code }
-  router.post("/:id/stocks", async (c) => {
+  router.post("/watchlists/:id/stocks", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const body = await c.req.json().catch(() => ({}));
@@ -114,7 +114,7 @@ export function profileRoutes(): Hono<{ Bindings: AuthEnv }> {
   });
 
   // DELETE /api/watchlists/:id/stocks/:code
-  router.delete("/:id/stocks/:code", async (c) => {
+  router.delete("/watchlists/:id/stocks/:code", async (c) => {
     const userId = await requireUser(c);
     if (!userId) return c.body(null, 401);
     const wl = await removeStockFromWatchlist(
