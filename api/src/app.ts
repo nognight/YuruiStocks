@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { config } from "./config.js";
 import { createLlmClient } from "./llm/client.js";
-import { getStockQuote } from "./services/stocks.js";
+import { getStockQuote, getStockHistory } from "./services/stocks.js";
 
 const app = new Hono();
 const llm = createLlmClient();
@@ -12,7 +12,11 @@ app.use("*", cors());
 app.get("/", (c) => {
   return c.json({
     name: "YuruiStocks API",
-    endpoints: ["/api/stocks/:code", "/api/stocks/:code/analysis"]
+    endpoints: [
+      "/api/stocks/:code",
+      "/api/stocks/:code/history",
+      "/api/stocks/:code/analysis"
+    ]
   });
 });
 
@@ -22,6 +26,19 @@ app.get("/api/stocks/:code", async (c) => {
   try {
     const quote = await getStockQuote(code);
     return c.json(quote);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Unknown error";
+    return c.json({ error: message }, 404);
+  }
+});
+
+// GET /api/stocks/:code/history — historical daily OHLC data for charting
+app.get("/api/stocks/:code/history", async (c) => {
+  const code = c.req.param("code");
+  const days = Math.min(Math.max(Number(c.req.query("days") || 90), 5), 365);
+  try {
+    const history = await getStockHistory(code, days);
+    return c.json(history);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return c.json({ error: message }, 404);
@@ -42,9 +59,23 @@ app.get("/api/stocks/:code/analysis", async (c) => {
       `Change: ${quote.change >= 0 ? "+" : ""}${quote.change.toFixed(2)} ` +
       `(${quote.changePercent.toFixed(2)}%)`;
 
-    const advice = await llm.chat([
+    // Include a short trend summary from recent history to give the AI more context.
+  let trend = "";
+  try {
+    const history = await getStockHistory(code, 30);
+    const closes = history.points.map((p) => p.close);
+    const first = closes[0];
+    const last = closes[closes.length - 1];
+    const periodChange =
+      first !== 0 ? (((last - first) / first) * 100).toFixed(2) : "0.00";
+    trend = ` 30-day trend: $${first.toFixed(2)} -> $${last.toFixed(2)} (${periodChange}%).`;
+  } catch {
+    // trend is optional; ignore failures
+  }
+
+  const advice = await llm.chat([
       { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt }
+      { role: "user", content: userPrompt + trend }
     ]);
 
     return c.json({ code: quote.code, advice });

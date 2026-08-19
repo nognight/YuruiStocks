@@ -1,8 +1,19 @@
+/* YuruiStocks — pixel-style theme */
+@import url("https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap");
+
 :root {
-  --max-width: 1100px;
-  --border-radius: 12px;
-  --foreground: #171717;
-  --background: #fafafa;
+  --pixel-font: "Press Start 2P", "Courier New", monospace;
+  --bg-dark: #1a1c2c;
+  --bg-panel: #2d2f4a;
+  --bg-panel-alt: #3b3d5c;
+  --border: #7a7c9c;
+  --border-light: #9a9cc0;
+  --text: #f4f4f4;
+  --accent: #4fc3f7;
+  --accent-2: #f4c542;
+  --up: #7ae582;
+  --down: #ff6b6b;
+  --shadow: #0e0f1c;
 }
 
 * {
@@ -18,11 +29,97 @@ body {
 }
 
 body {
-  color: var(--foreground);
-  background: var(--background);
+  color: var(--text);
+  background: var(--bg-dark);
+  /* subtle pixel grid background */
+  background-image: radial-gradient(
+      circle at 1px 1px,
+      rgba(244, 244, 244, 0.06) 1px,
+      transparent 1px
+    ),
+    linear-gradient(var(--bg-dark), #12131f);
+  background-size:
+    24px 24px,
+    100% 100%;
+  font-family: var(--pixel-font);
+  min-height: 100vh;
+  image-rendering: pixelated;
 }
 
-a {
-  color: inherit;
-  text-decoration: none;
+/* pixel-cornered panel */
+.pixel-panel {
+  background: var(--bg-panel);
+  border: 4px solid var(--border);
+  box-shadow:
+    inset 0 0 0 4px var(--shadow),
+    0 8px 0 rgba(0, 0, 0, 0.35);
+  padding: 1.25rem;
+  image-rendering: pixelated;
+}
+
+.pixel-btn {
+  font-family: var(--pixel-font);
+  font-size: 11px;
+  color: #1a1c2c;
+  background: var(--accent-2);
+  border: 3px solid var(--shadow);
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.35);
+  padding: 0.7rem 1rem;
+  cursor: pointer;
+  text-transform: uppercase;
+  image-rendering: pixelated;
+}
+
+.pixel-btn:hover {
+  filter: brightness(1.1);
+}
+
+.pixel-btn:active {
+  box-shadow: inset 3px 3px 0 rgba(0, 0, 0, 0.35);
+  transform: translateY(2px);
+}
+
+.pixel-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pixel-input {
+  font-family: var(--pixel-font);
+  font-size: 11px;
+  color: var(--text);
+  background: var(--bg-dark);
+  border: 3px solid var(--border);
+  padding: 0.7rem;
+  text-transform: uppercase;
+  width: 100%;
+  image-rendering: pixelated;
+}
+
+.pixel-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.up {
+  color: var(--up);
+}
+
+.down {
+  color: var(--down);
+}
+
+/* blinking cursor for the "boot" line */
+.blink {
+  animation: blink 1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
 }
