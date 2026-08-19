@@ -8,7 +8,7 @@ A full-stack stock analysis application that visualizes live stock data with int
 - **Stock APIs** — a lightweight API server built with Hono for clients to query the latest stock data by stock code.
 - **Live Market Data** — real-time stock data fetched from the [yahoo-finance2](https://www.npmjs.com/package/yahoo-finance2) package.
 - **AI-Powered Analysis** — uses the NIM API to analyze stock data and produce investment advice, displayed on the web.
-- **Zero Database** — no database required for now, keeping the architecture simple and easy to run.
+- **OAuth2 Login** — sign in with Google, Apple, WeChat or Telegram; users and linked OAuth accounts are stored in Cloudflare D1, hot login sessions live in Cloudflare KV (7-day TTL).
 
 ## 🧱 Tech Stack
 
@@ -18,7 +18,9 @@ A full-stack stock analysis application that visualizes live stock data with int
 | API          | Hono                           |
 | Market Data  | yahoo-finance2                 |
 | AI Analysis  | NIM API                        |
-| Database     | None (for now)                 |
+| Auth         | OAuth2 (Google / Apple / WeChat / Telegram) |
+| Database     | Cloudflare D1 (users, oauth_accounts, sessions) |
+| Sessions     | Cloudflare KV (hot login sessions, 7-day TTL) |
 
 ## 📦 Architecture
 
@@ -183,12 +185,73 @@ YuruiStocks
 └── api/                  # Hono.js module
     ├── package.json      # dev / build / deploy scripts
     ├── wrangler.toml     # Cloudflare Workers deployment config
+    ├── db/schema.sql     # D1 schema (users, oauth_accounts, sessions)
     ├── .env.example      # example env vars for the API
     └── src/              # Hono app (yahoo-finance2 + OpenAI client)
         ├── app.ts        # shared Hono app (used by Node & Worker)
         ├── index.ts      # local Node server entry
-        └── worker.ts     # Cloudflare Worker entry
+        ├── worker.ts     # Cloudflare Worker entry
+        └── auth/         # OAuth2 login module (providers, D1 store, KV sessions)
 ```
+
+## 🔌 OAuth2 Login Module
+
+The API includes an OAuth2 login module supporting **Google**, **Apple**, **WeChat** and **Telegram**. It persists users and their linked OAuth identities in Cloudflare **D1** and keeps hot login sessions in Cloudflare **KV** with a **7-day TTL**.
+
+### Data model
+
+```
+users
+    |
+    | 1:n
+    v
+oauth_accounts
+```
+
+- `users.id` — unique application user id, a **UUID v7** generated at sign-up.
+- `oauth_accounts` — one row per linked provider identity, storing `provider_user_id`, `nickname`, `from` (provider: google/apple/wechat/telegram) plus optional avatar/email/tokens.
+- `sessions` — durable mirror of active sessions in D1.
+
+### Session flow
+
+1. User signs in via an OAuth provider; the callback exchanges the code for tokens and fetches the profile.
+2. A new `users` + `oauth_accounts` row is created on first sign-in; existing identities just refresh the profile (1:N link).
+3. A session is written to **KV** (7-day TTL) and mirrored to **D1**.
+4. On later requests, the session is read from the **KV hot cache**; if it is cold (miss), the module **falls back to D1**, re-hydrates the KV cache, and returns it. If no session is found anywhere, the client is treated as logged out and directed to the login page.
+
+### Setup (Cloudflare)
+
+```bash
+# 1. Create the D1 database and KV namespace
+npx wrangler d1 create yuruistocks-db
+npx wrangler kv namespace create SESSIONS
+
+# 2. Paste the generated ids into api/wrangler.toml (database_id / kv id)
+
+# 3. Apply the schema
+npx wrangler d1 execute yuruistocks-db --remote --file=./db/schema.sql
+```
+
+Set the OAuth credentials as Worker secrets/vars (see `api/.env.example`):
+
+```bash
+npx wrangler secret put OAUTH_GOOGLE_CLIENT_ID
+npx wrangler secret put OAUTH_GOOGLE_CLIENT_SECRET
+# ... and for apple/wechat/telegram as needed
+```
+
+### API endpoints
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | `/api/auth/login` | Lists configured providers |
+| GET    | `/api/auth/:provider` | Starts the OAuth2 authorization-code flow (returns redirect URL) |
+| GET    | `/api/auth/:provider/callback` | OAuth2 callback; exchanges code, creates session |
+| POST   | `/api/auth/telegram` | Telegram login widget callback (signed payload) |
+| GET    | `/api/auth/me` | Returns the current session user (or `authenticated:false`) |
+| POST   | `/api/auth/logout` | Destroys the current session |
+
+> 💡 The web dashboard renders a login panel (Google/Apple/WeChat/Telegram buttons + session status) at the top of the page.
 
 ## 🔌 API Usage
 
@@ -215,7 +278,7 @@ Example response:
 - [x] Live stock chart visualization
 - [x] Stock query API by stock code
 - [x] AI-powered stock analysis & advice
-- [ ] Add database support for historical data
+- [x] OAuth2 login (Google / Apple / WeChat / Telegram) with D1 + KV sessions
 - [ ] Add user portfolio & watchlist
 - [ ] More advanced technical indicators
 

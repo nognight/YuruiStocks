@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import PixelChart from "../components/PixelChart";
+import AuthPanel from "../components/AuthPanel";
 
 interface StockQuote {
   code: string;
@@ -118,6 +119,9 @@ export default function Home() {
           </span>
         </div>
       </header>
+
+      {/* OAuth2 login panel */}
+      <AuthPanel />
 
       {/* Search bar */}
       <section className="pixel-panel" style={{ marginBottom: "1.5rem" }}>

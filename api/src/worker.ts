@@ -1,13 +1,20 @@
 import app from "./app.js";
+import type { AuthEnv } from "./auth/types.js";
 
 /**
  * Cloudflare Worker entry point.
  * Exports the standard `fetch` handler so `wrangler deploy` can serve the app.
  *
- * Environment variables (NIM_API_KEY, LLM_PROVIDER, LLM_BASE_URL, LLM_MODEL)
- * are injected by Cloudflare via the `env` binding defined in wrangler.toml
- * and are consumed through the global `process.env` shim provided by wrangler.
+ * The `env` object carries the D1 (`DB`) and KV (`SESSIONS`) bindings declared
+ * in wrangler.toml, plus OAuth credential variables. `ctx` provides waitUntil /
+ * passThroughOnException helpers. Both are forwarded to the Hono app.
  */
 export default {
-  fetch: app.fetch
+  fetch: (
+    request: Request,
+    env: AuthEnv,
+    ctx: ExecutionContext
+  ) => {
+    return app.fetch(request, env, ctx);
+  }
 };
