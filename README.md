@@ -185,13 +185,14 @@ YuruiStocks
 └── api/                  # Hono.js module
     ├── package.json      # dev / build / deploy scripts
     ├── wrangler.toml     # Cloudflare Workers deployment config
-    ├── db/schema.sql     # D1 schema (users, oauth_accounts, sessions)
+    ├── db/schema.sql     # D1 schema (users, oauth_accounts, sessions, watchlists, user_settings)
     ├── .env.example      # example env vars for the API
     └── src/              # Hono app (yahoo-finance2 + OpenAI client)
         ├── app.ts        # shared Hono app (used by Node & Worker)
         ├── index.ts      # local Node server entry
         ├── worker.ts     # Cloudflare Worker entry
-        └── auth/         # OAuth2 login module (providers, D1 store, KV sessions)
+        ├── auth/         # OAuth2 login module (providers, D1 store, KV sessions)
+        └── profile/      # Watchlists + user_settings module (types, D1 store, routes)
 ```
 
 ## 🔌 OAuth2 Login Module
@@ -253,6 +254,46 @@ npx wrangler secret put OAUTH_GOOGLE_CLIENT_SECRET
 
 > 💡 The web dashboard renders a login panel (Google/Apple/WeChat/Telegram buttons + session status) at the top of the page.
 
+## ⭐ Watchlists & User Settings Module
+
+Signed-in users can maintain **multiple watchlists** (each with a user-defined **mark**) containing **multiple stock codes**, plus a per-user **settings** blob.
+
+### Data model
+
+```
+users
+    |
+    | 1:n          | 1:1
+    v              v
+watchlists   user_settings
+    |
+    | 1:n
+    v
+watchlist_stocks
+```
+
+- `watchlists` — one row per user-owned list; `mark` is a free-text label (e.g. `"Tech"`).
+- `watchlist_stocks` — join table linking a watchlist to stock codes (unique per list).
+- `user_settings` — one JSON row per user (defaults to `{}`), e.g. `{ "address": "..." }`.
+
+### API endpoints
+
+All endpoints require a valid session cookie (`yuruistocks_session`).
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| GET    | `/api/watchlists` | List the current user's watchlists (with stocks) |
+| POST   | `/api/watchlists` | Create a watchlist, body `{ "mark": "Tech" }` |
+| GET    | `/api/watchlists/:id` | Get one watchlist with its stocks |
+| PATCH  | `/api/watchlists/:id` | Rename a watchlist, body `{ "mark": "..." }` |
+| DELETE | `/api/watchlists/:id` | Delete a watchlist (stocks cascade) |
+| POST   | `/api/watchlists/:id/stocks` | Add a stock, body `{ "code": "AAPL" }` |
+| DELETE | `/api/watchlists/:id/stocks/:code` | Remove a stock from a watchlist |
+| GET    | `/api/user-settings` | Get the current user's settings |
+| PUT    | `/api/user-settings` | Upsert settings, body `{ "data": { "address": "..." } }` |
+
+> 💡 The stock page shows a **☆ star** next to the query button; clicking it lets you pick (or create) a watchlist to add the current stock. The **👤 PROFILE** page (at `/profile`) lists all watchlists and the editable user settings.
+
 ## 🔌 API Usage
 
 Fetch the latest stock quote by stock code:
@@ -279,7 +320,7 @@ Example response:
 - [x] Stock query API by stock code
 - [x] AI-powered stock analysis & advice
 - [x] OAuth2 login (Google / Apple / WeChat / Telegram) with D1 + KV sessions
-- [ ] Add user portfolio & watchlist
+- [x] User watchlists & profile settings
 - [ ] More advanced technical indicators
 
 ## 🤝 Contributing

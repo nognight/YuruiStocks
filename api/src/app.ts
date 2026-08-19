@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { createLlmClient } from "./llm/client.js";
 import { getStockQuote, getStockHistory } from "./services/stocks.js";
 import { authRoutes, type AuthEnv } from "./auth/index.js";
+import { profileRoutes } from "./profile/index.js";
 
 const app = new Hono<{ Bindings: AuthEnv }>();
 const llm = createLlmClient();
@@ -11,6 +12,7 @@ const llm = createLlmClient();
 app.use("*", cors());
 
 app.route("/api/auth", authRoutes());
+app.route("/api", profileRoutes());
 
 app.get("/", (c) => {
   return c.json({
@@ -23,7 +25,9 @@ app.get("/", (c) => {
       "/api/auth/:provider",
       "/api/auth/:provider/callback",
       "/api/auth/me",
-      "/api/auth/logout"
+      "/api/auth/logout",
+      "/api/watchlists",
+      "/api/user-settings"
     ]
   });
 });

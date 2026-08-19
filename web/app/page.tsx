@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import PixelChart from "../components/PixelChart";
 import AuthPanel from "../components/AuthPanel";
+import WatchlistPicker from "../components/WatchlistPicker";
 
 interface StockQuote {
   code: string;
@@ -117,6 +118,13 @@ export default function Home() {
           <span style={{ fontSize: "0.6rem", color: "var(--accent-2)" }}>
             ▸ PIXEL MARKET TERMINAL v1.0 <span className="blink">▮</span>
           </span>
+          <a
+            href="/profile"
+            className="pixel-btn"
+            style={{ textDecoration: "none", fontSize: "0.55rem", padding: "0.5rem 0.7rem" }}
+          >
+            👤 PROFILE
+          </a>
         </div>
       </header>
 
@@ -148,6 +156,7 @@ export default function Home() {
           >
             {loading ? "LOADING..." : "QUERY"}
           </button>
+          {quote && <WatchlistPicker code={quote.code} />}
         </div>
         <div
           style={{

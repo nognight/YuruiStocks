@@ -32,6 +32,38 @@ CREATE TABLE IF NOT EXISTS oauth_accounts (
   UNIQUE (provider, provider_user_id)
 );
 
+-- user_settings: one row per user holding extra profile data as JSON
+-- (e.g. {"address": "...", "phone": "..."}). Defaults to empty object.
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id    TEXT PRIMARY KEY,                -- FK -> users.id
+  data       TEXT NOT NULL DEFAULT '{}',      -- JSON object (may be empty)
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- watchlists: a user may own many watchlists; each has a user-defined mark.
+-- users -> watchlists is 1:N.
+CREATE TABLE IF NOT EXISTS watchlists (
+  id         TEXT PRIMARY KEY,                -- UUID v7
+  user_id    TEXT NOT NULL,                   -- FK -> users.id (owner)
+  mark       TEXT NOT NULL DEFAULT '',        -- user-defined label, e.g. "Tech"
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- watchlist_stocks: a watchlist may hold many stock codes.
+-- watchlists -> watchlist_stocks is 1:N. Stock codes are unique per watchlist.
+CREATE TABLE IF NOT EXISTS watchlist_stocks (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  watchlist_id TEXT NOT NULL,                 -- FK -> watchlists.id
+  code         TEXT NOT NULL,                 -- stock code, e.g. "AAPL"
+  created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+  FOREIGN KEY (watchlist_id) REFERENCES watchlists(id) ON DELETE CASCADE,
+  UNIQUE (watchlist_id, code)
+);
+
 -- sessions: durable fallback store. The hot session lives in KV with a 7 day TTL;
 -- the DB row mirrors the session so we can recover it when the KV cache is cold.
 CREATE TABLE IF NOT EXISTS sessions (
@@ -47,3 +79,5 @@ CREATE INDEX IF NOT EXISTS idx_oauth_accounts_user_id   ON oauth_accounts(user_i
 CREATE INDEX IF NOT EXISTS idx_oauth_accounts_provider  ON oauth_accounts(provider, provider_user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_user_id         ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at      ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_watchlists_user_id        ON watchlists(user_id);
+CREATE INDEX IF NOT EXISTS idx_watchlist_stocks_watchlist ON watchlist_stocks(watchlist_id);
