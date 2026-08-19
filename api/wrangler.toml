@@ -1,0 +1,17 @@
+name = "yuruistocks-api"
+main = "src/worker.ts"
+compatibility_date = "2024-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Routes the worker at /api/* on your custom domain.
+# Replace <your-domain> with your actual domain, or remove to use a *.workers.dev URL.
+# routes = [
+#   { pattern = "api.example.com/*", zone_name = "example.com" }
+# ]
+
+# Environment variables (non-secret configuration).
+[vars]
+LLM_PROVIDER = "nim"
+
+# Secrets are injected separately via `wrangler secret put NIM_API_KEY`.
+# Do NOT commit real API keys here.

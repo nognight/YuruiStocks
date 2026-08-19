@@ -102,6 +102,74 @@ The API server will be available on [http://localhost:3001](http://localhost:300
 npm run dev
 ```
 
+## ☁️ Deployment
+
+The project ships with deployment configs for **Cloudflare Workers** (API) and **Vercel** (web).
+
+### Deploy the API to Cloudflare Workers
+
+The Hono API runs as a Cloudflare Worker. A `wrangler.toml` config lives in `api/`.
+
+1. Install the CLI (already listed as a dev dependency):
+
+   ```bash
+   npm install --workspace=api
+   ```
+
+2. Log in to Cloudflare and set up your account:
+
+   ```bash
+   npx wrangler login
+   ```
+
+3. Store the secret API key (this is how you set up the token / API key on the worker):
+
+   ```bash
+   npx wrangler secret put NIM_API_KEY --name yuruistocks-api
+   ```
+
+   You will be prompted to paste the value. The secret is encrypted and never committed.
+
+4. (Optional) Set non-secret variables if you need to switch providers:
+
+   ```bash
+   npx wrangler secret put LLM_PROVIDER --name yuruistocks-api   # e.g. nim
+   npx wrangler secret put LLM_BASE_URL --name yuruistocks-api   # optional
+   npx wrangler secret put LLM_MODEL --name yuruistocks-api      # optional
+   ```
+
+5. Deploy:
+
+   ```bash
+   npm run deploy --workspace=api
+   # or: npx wrangler deploy
+   ```
+
+   The worker will be available at `https://yuruistocks-api.<your-subdomain>.workers.dev`.
+   To use a custom domain, edit `api/wrangler.toml` and uncomment the `routes` block.
+
+6. Test locally with the worker runtime:
+
+   ```bash
+   npm run dev:worker --workspace=api
+   ```
+
+### Deploy the web to Vercel
+
+The web module is a standard Next.js app, so Vercel deploys it out of the box. The `web/vercel.json` pins the framework and build settings.
+
+1. Push the repo to GitHub (or import it directly into Vercel).
+2. In the Vercel dashboard, set the **Root Directory** to `web`.
+3. Add the required environment variable so the UI knows where the API lives:
+
+   | Name                      | Example Value                                        |
+   | ------------------------- | ---------------------------------------------------- |
+   | `NEXT_PUBLIC_API_BASE_URL`| `https://yuruistocks-api.<your-subdomain>.workers.dev` |
+
+4. Deploy. Every push to `main` (or a preview branch) triggers a new build.
+
+> 💡 The web UI reads `NEXT_PUBLIC_API_BASE_URL` at build time. Set it to your Cloudflare Worker URL in production, or to `http://localhost:3001` for local development.
+
 ### Project Structure
 
 ```
@@ -109,10 +177,17 @@ YuruiStocks
 ├── package.json          # npm workspaces (web + api)
 ├── web/                  # React + Next.js module
 │   ├── package.json      # dev / build / start scripts
+│   ├── vercel.json       # Vercel deployment config
+│   ├── .env.example      # example env vars for the web build
 │   └── app/              # Next.js app router
 └── api/                  # Hono.js module
-    ├── package.json      # dev / build / start scripts
-    └── src/              # Hono server (yahoo-finance2 + OpenAI client)
+    ├── package.json      # dev / build / deploy scripts
+    ├── wrangler.toml     # Cloudflare Workers deployment config
+    ├── .env.example      # example env vars for the API
+    └── src/              # Hono app (yahoo-finance2 + OpenAI client)
+        ├── app.ts        # shared Hono app (used by Node & Worker)
+        ├── index.ts      # local Node server entry
+        └── worker.ts     # Cloudflare Worker entry
 ```
 
 ## 🔌 API Usage
