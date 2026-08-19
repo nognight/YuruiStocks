@@ -3,11 +3,14 @@ import { cors } from "hono/cors";
 import { config } from "./config.js";
 import { createLlmClient } from "./llm/client.js";
 import { getStockQuote, getStockHistory } from "./services/stocks.js";
+import { authRoutes, type AuthEnv } from "./auth/index.js";
 
-const app = new Hono();
+const app = new Hono<{ Bindings: AuthEnv }>();
 const llm = createLlmClient();
 
 app.use("*", cors());
+
+app.route("/api/auth", authRoutes());
 
 app.get("/", (c) => {
   return c.json({
@@ -15,7 +18,12 @@ app.get("/", (c) => {
     endpoints: [
       "/api/stocks/:code",
       "/api/stocks/:code/history",
-      "/api/stocks/:code/analysis"
+      "/api/stocks/:code/analysis",
+      "/api/auth/login",
+      "/api/auth/:provider",
+      "/api/auth/:provider/callback",
+      "/api/auth/me",
+      "/api/auth/logout"
     ]
   });
 });

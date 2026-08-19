@@ -9,9 +9,36 @@ compatibility_flags = ["nodejs_compat"]
 #   { pattern = "api.example.com/*", zone_name = "example.com" }
 # ]
 
+# ---- D1 database (users, oauth_accounts, sessions) --------------------------
+# Create it once with:
+#   npx wrangler d1 create yuruistocks-db
+# then paste the generated database_id below and apply the schema:
+#   npx wrangler d1 execute yuruistocks-db --remote --file=./db/schema.sql
+[[d1_databases]]
+binding = "DB"
+database_name = "yuruistocks-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# ---- KV namespace (hot login sessions, 7-day TTL) ---------------------------
+# Create it once with:
+#   npx wrangler kv namespace create SESSIONS
+# then paste the generated id below.
+[[kv_namespaces]]
+binding = "SESSIONS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
 # Environment variables (non-secret configuration).
 [vars]
 LLM_PROVIDER = "nim"
+# Used to build OAuth redirect_uri. Set to your public API base URL in prod
+# (e.g. https://yuruistocks-api.your-subdomain.workers.dev). Defaults to localhost.
+# PUBLIC_BASE_URL = "https://yuruistocks-api.your-subdomain.workers.dev"
 
-# Secrets are injected separately via `wrangler secret put NIM_API_KEY`.
+# OAuth client ids / app ids can be set as non-secret vars:
+# OAUTH_GOOGLE_CLIENT_ID  = "google-client-id.apps.googleusercontent.com"
+# OAUTH_APPLE_CLIENT_ID   = "com.example.app"
+# OAUTH_WECHAT_APP_ID     = "wxYourAppId"
+# OAUTH_TELEGRAM_BOT_TOKEN = "123456789:AAYourBotToken"
+
+# Secrets are injected separately via `wrangler secret put`.
 # Do NOT commit real API keys here.
