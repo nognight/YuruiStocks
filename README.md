@@ -66,8 +66,12 @@ Create an `.env` file inside the `api` module and configure the following:
 
 ```env
 # Your NIM API key for AI analysis
-NIM_API_KEY=your_nim_api_key
+NVIDIA_API_KEY=your_nvidia_api_key
 ```
+
+The API defaults to `nvidia/nemotron-3.5-super-vl-120b-a12b`. Existing `NIM_API_KEY` secrets still work. If both keys are present, NVIDIA NIM uses `NVIDIA_API_KEY`. Keep these keys on the server.
+
+The dashboard sends the quote and recent price trend for analysis. It displays answer text as it arrives and excludes reasoning deltas. `GET /api/stocks/AAPL/analysis` returns the complete `{ code, advice }` JSON response. Append `?stream=1` for newline-delimited JSON with `text` chunks followed by `{"done":true}` on success or an `error` record on stream failure.
 
 To switch to a different LLM provider (any OpenAI-compatible provider), set:
 
@@ -127,7 +131,7 @@ The Hono API runs as a Cloudflare Worker. A `wrangler.toml` config lives in `api
 3. Store the secret API key (this is how you set up the token / API key on the worker):
 
    ```bash
-   npx wrangler secret put NIM_API_KEY --name yuruistocks-api
+   npx wrangler secret put NVIDIA_API_KEY --name yuruistocks-api
    ```
 
    You will be prompted to paste the value. The secret is encrypted and never committed.

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
-import { loadConfig } from "./config.js";
+import { stream } from "hono/streaming";
 import { createLlmClient } from "./llm/client.js";
 import {
   getStockQuote,
@@ -89,7 +89,7 @@ app.get("/api/stocks/:code/history", async (c) => {
 // GET /api/stocks/:code/analysis — AI-generated investment advice
 app.get("/api/stocks/:code/analysis", async (c) => {
   const code = c.req.param("code");
-  const cfg = loadConfig(envMap(c.env));
+  const error = "AI analysis unavailable. Please try again later.";
   try {
     const quote = await getStockQuote(code);
     const systemPrompt =
@@ -102,31 +102,46 @@ app.get("/api/stocks/:code/analysis", async (c) => {
       `(${quote.changePercent.toFixed(2)}%)`;
 
     // Include a short trend summary from recent history to give the AI more context.
-  let trend = "";
-  try {
-    const history = await getStockHistory(code, 30);
-    const closes = history.points.map((p) => p.close);
-    const first = closes[0];
-    const last = closes[closes.length - 1];
-    const periodChange =
-      first !== 0 ? (((last - first) / first) * 100).toFixed(2) : "0.00";
-    trend = ` 30-day trend: $${first.toFixed(2)} -> $${last.toFixed(2)} (${periodChange}%).`;
-  } catch {
-    // trend is optional; ignore failures
-  }
+    let trend = "";
+    try {
+      const history = await getStockHistory(code, 30);
+      const closes = history.points.map((p) => p.close);
+      const first = closes[0];
+      const last = closes[closes.length - 1];
+      const periodChange =
+        first !== 0 ? (((last - first) / first) * 100).toFixed(2) : "0.00";
+      trend = ` 30-day trend: $${first.toFixed(2)} -> $${last.toFixed(2)} (${periodChange}%).`;
+    } catch {
+      // trend is optional; ignore failures
+    }
 
-    const advice = await createLlmClient(envMap(c.env)).chat([
-      { role: "system", content: systemPrompt },
-      { role: "user", content: userPrompt + trend }
-    ]);
+    const client = createLlmClient(envMap(c.env));
+    const messages = [
+      { role: "system" as const, content: systemPrompt },
+      { role: "user" as const, content: userPrompt + trend }
+    ];
 
+    if (c.req.query("stream") === "1") {
+      c.header("Content-Type", "application/x-ndjson");
+      c.header("Cache-Control", "no-store");
+      return stream(c, async (output) => {
+        const controller = new AbortController();
+        output.onAbort(() => controller.abort());
+        try {
+          for await (const text of client.stream(messages, controller.signal)) {
+            await output.writeln(JSON.stringify({ text }));
+          }
+          await output.writeln(JSON.stringify({ done: true }));
+        } catch {
+          if (!output.aborted) await output.writeln(JSON.stringify({ error }));
+        }
+      });
+    }
+
+    const advice = await client.chat(messages, c.req.raw.signal);
     return c.json({ code: quote.code, advice });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
-    return c.json(
-      { error: `AI analysis failed (provider: ${cfg.llmProvider}): ${message}` },
-      500
-    );
+  } catch {
+    return c.json({ error }, 502);
   }
 });
 

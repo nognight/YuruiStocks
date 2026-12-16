@@ -7,7 +7,7 @@ export interface Config {
 }
 
 const NIM_DEFAULT_BASE_URL = "https://integrate.api.nvidia.com/v1";
-const NIM_DEFAULT_MODEL = "nvidia/llama-3.1-nemotron-70b-instruct";
+export const NIM_DEFAULT_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b";
 
 /**
  * Reads an environment variable from an explicit env object first (e.g. the
@@ -45,7 +45,7 @@ export function loadConfig(
   return {
     port: Number(getEnv("PORT", env) || 3001),
     llmProvider: provider,
-    nimApiKey: getEnv("NIM_API_KEY", env),
+    nimApiKey: (isNim && getEnv("NVIDIA_API_KEY", env)) || getEnv("NIM_API_KEY", env),
     llmBaseUrl,
     llmModel
   };

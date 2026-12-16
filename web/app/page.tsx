@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PixelChart from "../components/PixelChart";
 import AuthPanel from "../components/AuthPanel";
 import WatchlistPicker from "../components/WatchlistPicker";
@@ -44,42 +44,73 @@ export default function Home() {
   const [advice, setAdvice] = useState<AiAdvice | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const activeRequest = useRef<AbortController | null>(null);
+
   async function fetchData(symbol = code) {
-    const target = symbol.trim().toUpperCase() || "AAPL";
+    activeRequest.current?.abort();
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const { signal } = controller;
+    const target = encodeURIComponent(symbol.trim().toUpperCase() || "AAPL");
+    const url = `${API_BASE_URL}/api/stocks/${target}`;
     setLoading(true);
+    setQuote(null);
+    setHistory(null);
     setAdvice(null);
     try {
-      const [quoteRes, histRes, aiRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/stocks/${target}`),
-        fetch(`${API_BASE_URL}/api/stocks/${target}/history?days=120`),
-        fetch(`${API_BASE_URL}/api/stocks/${target}/analysis`)
+      const [quoteRes, histRes] = await Promise.all([
+        fetch(url, { signal }),
+        fetch(`${url}/history?days=120`, { signal })
       ]);
-
       const quoteData = await quoteRes.json();
+      const histData = histRes.ok ? await histRes.json() : null;
+      if (signal.aborted) return;
       if (!quoteRes.ok) {
         setAdvice({ error: quoteData.error || "Stock not found" });
-        setQuote(null);
-        setHistory(null);
         return;
       }
-      const histData = await histRes.json();
-      const aiData = await aiRes.json();
-
       setQuote(quoteData);
-      if (histData && histData.points) setHistory(histData);
-      setAdvice(aiData);
-    } catch (err) {
-      console.error(err);
-      setAdvice({
-        error: "Failed to fetch stock data. Is the API server running?"
-      });
+      if (histData?.points?.length) setHistory(histData);
+    } catch {
+      if (!signal.aborted) setAdvice({ error: "Failed to fetch stock data." });
+      return;
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
+    }
+
+    try {
+      const response = await fetch(`${url}/analysis?stream=1`, { signal });
+      if (!response.ok || !response.body) throw new Error("Analysis unavailable");
+      if (response.headers.get("content-type")?.includes("application/json")) {
+        const data = await response.json();
+        if (!signal.aborted) setAdvice(data);
+        return;
+      }
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      let answer = "";
+      while (!signal.aborted) {
+        const { value, done } = await reader.read();
+        if (signal.aborted) return;
+        if (done) throw new Error("Incomplete analysis");
+        const lines = (buffer + value).split("\n");
+        buffer = lines.pop()!;
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.error) throw new Error(event.error);
+          if (event.done) return;
+          answer += event.text;
+          setAdvice({ advice: answer });
+        }
+      }
+    } catch {
+      if (!signal.aborted) setAdvice({ error: "AI analysis unavailable. Please try again later." });
     }
   }
 
   useEffect(() => {
     fetchData("AAPL");
+    return () => activeRequest.current?.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

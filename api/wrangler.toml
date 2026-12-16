@@ -31,7 +31,7 @@ preview_id = "8ab040201463490d9fb63a39253e9e33"
 # Environment variables (non-secret configuration).
 [vars]
 LLM_PROVIDER = "nim"
-LLM_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+LLM_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 # Used to build OAuth redirect_uri. Set to your public API base URL in prod
 # (e.g. https://yuruistocks-api.your-subdomain.workers.dev). Defaults to localhost.
 PUBLIC_BASE_URL = "https://yuruistocks-api.nognight.workers.dev"
