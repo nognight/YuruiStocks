@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import PixelChart from "../components/PixelChart";
 import AuthPanel from "../components/AuthPanel";
 import WatchlistPicker from "../components/WatchlistPicker";
+import { API_BASE_URL } from "../lib/api";
 
 interface StockQuote {
   code: string;
@@ -32,10 +33,23 @@ interface AiAdvice {
   error?: string;
 }
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001";
-
 const QUICK_STOCKS = ["AAPL", "NVDA", "TSLA", "MSFT", "GOOGL", "AMZN"];
+
+function currencySymbol(currency?: string): string {
+  switch ((currency || "USD").toUpperCase()) {
+    case "USD":
+      return "$";
+    case "JPY":
+    case "CNY":
+      return "¥";
+    case "EUR":
+      return "€";
+    case "GBP":
+      return "£";
+    default:
+      return `${currency} `;
+  }
+}
 
 export default function Home() {
   const [code, setCode] = useState("AAPL");
@@ -257,7 +271,8 @@ export default function Home() {
                     color: trendPositive ? "var(--up)" : "var(--down)"
                   }}
                 >
-                  ${quote.price.toFixed(2)}
+                  {currencySymbol(history?.currency)}
+                  {quote.price.toFixed(2)}
                 </div>
               </div>
               <div
@@ -295,8 +310,9 @@ export default function Home() {
             >
               <span>▦ PRICE HISTORY (DAILY)</span>
               <span>
-                RANGE: ${history ? history.points[0].close.toFixed(2) : "-"} →
-                $
+                RANGE: {currencySymbol(history?.currency)}
+                {history ? history.points[0].close.toFixed(2) : "-"} →{" "}
+                {currencySymbol(history?.currency)}
                 {history
                   ? history.points[history.points.length - 1].close.toFixed(2)
                   : "-"}
@@ -305,7 +321,7 @@ export default function Home() {
             {history ? (
               <PixelChart
                 points={history.points}
-                currency={history.currency === "USD" ? "$" : ""}
+                currency={currencySymbol(history.currency)}
               />
             ) : (
               <div style={{ textAlign: "center", padding: "2rem" }}>

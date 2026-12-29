@@ -44,7 +44,10 @@ export default function PixelChart({
     return sampled;
   }, [points]);
 
-  const { min, max, linePath, areaPath, yTicks, xTicks } = useMemo(() => {
+  const { linePath, areaPath, yTicks, xTicks } = useMemo(() => {
+    if (data.length === 0) {
+      return { linePath: "", areaPath: "", yTicks: [], xTicks: [] };
+    }
     const closes = data.map((d) => d.close);
     const lows = data.map((d) => d.low);
     const highs = data.map((d) => d.high);
@@ -74,9 +77,9 @@ export default function PixelChart({
       pad.top + innerH
     } L ${x(0).toFixed(1)} ${pad.top + innerH} Z`;
 
-    // Y ticks (5)
+    // Y ticks (5), ordered from top (hi) to bottom (lo)
     const yTicks = Array.from({ length: 5 }, (_, i) => {
-      const v = lo + ((hi - lo) * i) / 4;
+      const v = hi - ((hi - lo) * i) / 4;
       return { y: pad.top + (innerH * i) / 4, label: v.toFixed(2) };
     });
 
@@ -90,7 +93,7 @@ export default function PixelChart({
       return { x: x(idx), label: dt };
     });
 
-    return { min: lo, max: hi, linePath, areaPath, yTicks, xTicks };
+    return { linePath, areaPath, yTicks, xTicks };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, width, height]);
 

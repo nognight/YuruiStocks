@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { authed, API_BASE_URL } from "../../lib/api";
+import AuthPanel, { type AuthUser } from "../../components/AuthPanel";
 import type { Watchlist } from "../../components/WatchlistPicker";
 import CombinationChart, {
   type ComparisonSeries
@@ -72,6 +73,26 @@ export default function ProfilePage() {
     loadAll();
   }, [loadAll]);
 
+  const handleAuthChange = useCallback(
+    (user: AuthUser | null) => {
+      if (user) {
+        loadAll();
+      } else {
+        setMe(null);
+        setWatchlists([]);
+        setSettings({});
+      }
+    },
+    [loadAll]
+  );
+
+  async function logout() {
+    await authed("/api/auth/logout", { method: "POST" });
+    setMe(null);
+    setWatchlists([]);
+    setSettings({});
+  }
+
   async function saveSettings() {
     setMessage(null);
     const data = { ...settings, address: address.trim() };
@@ -114,55 +135,33 @@ export default function ProfilePage() {
     }
   }
 
-  async function renameWatchlist(id: string) {
+  async function renameWatchlist(wl: Watchlist) {
     setMessage(null);
-    const mark = stockInput[`rename:${id}`] ?? "";
+    const mark = (stockInput[`rename:${wl.id}`] ?? wl.mark).trim();
     const res = await authed<{ watchlist?: Watchlist; error?: string }>(
-      `/api/watchlists/${id}`,
+      `/api/watchlists/${wl.id}`,
       { method: "PATCH", body: JSON.stringify({ mark }) }
     );
     if (res.ok && res.data?.watchlist) {
       setWatchlists((ws) =>
-        ws.map((w) => (w.id === id ? res.data!.watchlist! : w))
+        ws.map((w) => (w.id === wl.id ? res.data!.watchlist! : w))
       );
-      setRenaming((r) => ({ ...r, [id]: false }));
+      setRenaming((r) => ({ ...r, [wl.id]: false }));
     } else {
       setMessage(res.data?.error || "Failed to rename watchlist");
     }
   }
 
-  async function addStock(id: string) {
-    setMessage(null);
-    const code = (stockInput[id] ?? "").trim().toUpperCase();
-    if (!code) return;
-    const res = await authed<{ watchlist?: Watchlist; error?: string }>(
-      `/api/watchlists/${id}/stocks`,
-      { method: "POST", body: JSON.stringify({ code }) }
-    );
-    if (res.ok && res.data?.watchlist) {
-      setWatchlists((ws) =>
-        ws.map((w) => (w.id === id ? res.data!.watchlist! : w))
-      );
-      setStockInput((s) => ({ ...s, [id]: "" }));
-    } else {
-      setMessage(res.data?.error || "Failed to add stock");
-    }
-  }
-
-  async function toggleCombinationChart(wl: Watchlist) {
+  async function loadCombinationChart(wl: Watchlist) {
     const id = wl.id;
-    const next = !chartOpen[id];
-    setChartOpen((o) => ({ ...o, [id]: next }));
-    if (!next) return;
-
     if (wl.stocks.length === 0) {
+      setChartData((d) => ({ ...d, [id]: [] }));
       setChartError((e) => ({
         ...e,
         [id]: "This watchlist is empty — add some stocks first."
       }));
       return;
     }
-    if (chartData[id] && chartData[id].length > 0) return; // already loaded
 
     setChartLoading((l) => ({ ...l, [id]: true }));
     setChartError((e) => ({ ...e, [id]: null }));
@@ -188,16 +187,50 @@ export default function ProfilePage() {
     }
   }
 
+  async function addStock(id: string) {
+    setMessage(null);
+    const code = (stockInput[id] ?? "").trim().toUpperCase();
+    if (!code) return;
+    const res = await authed<{ watchlist?: Watchlist; error?: string }>(
+      `/api/watchlists/${id}/stocks`,
+      { method: "POST", body: JSON.stringify({ code }) }
+    );
+    if (res.ok && res.data?.watchlist) {
+      const updated = res.data.watchlist;
+      setWatchlists((ws) => ws.map((w) => (w.id === id ? updated : w)));
+      setStockInput((s) => ({ ...s, [id]: "" }));
+      // Invalidate cached chart and reload immediately if currently open.
+      setChartData((d) => ({ ...d, [id]: [] }));
+      if (chartOpen[id]) {
+        void loadCombinationChart(updated);
+      }
+    } else {
+      setMessage(res.data?.error || "Failed to add stock");
+    }
+  }
+
+  async function toggleCombinationChart(wl: Watchlist) {
+    const id = wl.id;
+    const next = !chartOpen[id];
+    setChartOpen((o) => ({ ...o, [id]: next }));
+    if (!next) return;
+    if (chartData[id] && chartData[id].length > 0) return; // already loaded
+    await loadCombinationChart(wl);
+  }
+
   async function removeStock(id: string, code: string) {
     setMessage(null);
     const res = await authed<{ watchlist?: Watchlist; error?: string }>(
-      `/api/watchlists/${id}/stocks/${code}`,
+      `/api/watchlists/${id}/stocks/${encodeURIComponent(code)}`,
       { method: "DELETE" }
     );
     if (res.ok && res.data?.watchlist) {
-      setWatchlists((ws) =>
-        ws.map((w) => (w.id === id ? res.data!.watchlist! : w))
-      );
+      const updated = res.data.watchlist;
+      setWatchlists((ws) => ws.map((w) => (w.id === id ? updated : w)));
+      setChartData((d) => ({ ...d, [id]: [] }));
+      if (chartOpen[id]) {
+        void loadCombinationChart(updated);
+      }
     } else {
       setMessage(res.data?.error || "Failed to remove stock");
     }
@@ -206,13 +239,14 @@ export default function ProfilePage() {
   if (!me) {
     return (
       <main style={{ maxWidth: 980, margin: "0 auto", padding: "2rem 1rem" }}>
+        <AuthPanel onAuthChange={handleAuthChange} />
         <section className="pixel-panel" style={{ textAlign: "center" }}>
           <div style={{ fontSize: "1.2rem", marginBottom: "0.8rem" }}>🔒</div>
           <h1 style={{ fontSize: "0.8rem", marginBottom: "0.8rem" }}>
             PROFILE — SIGN IN REQUIRED
           </h1>
           <div style={{ fontSize: "0.6rem", color: "var(--accent-2)" }}>
-            Please sign in to view your settings and watchlists.
+            Please sign in above to view your settings and watchlists.
           </div>
           <a
             href="/"
@@ -260,13 +294,22 @@ export default function ProfilePage() {
               </div>
             </div>
           </div>
-          <a
-            href="/"
-            className="pixel-btn"
-            style={{ textDecoration: "none", fontSize: "0.6rem" }}
-          >
-            ← MARKET
-          </a>
+          <div style={{ display: "flex", gap: "0.5rem", alignItems: "center" }}>
+            <button
+              className="pixel-btn"
+              onClick={logout}
+              style={{ fontSize: "0.6rem" }}
+            >
+              LOGOUT
+            </button>
+            <a
+              href="/"
+              className="pixel-btn"
+              style={{ textDecoration: "none", fontSize: "0.6rem" }}
+            >
+              ← MARKET
+            </a>
+          </div>
         </div>
       </header>
 
@@ -370,9 +413,13 @@ export default function ProfilePage() {
                 <button
                   className="pixel-btn"
                   style={{ fontSize: "0.5rem", padding: "0.3rem 0.5rem" }}
-                  onClick={() =>
-                    setRenaming((r) => ({ ...r, [wl.id]: !r[wl.id] }))
-                  }
+                  onClick={() => {
+                    setStockInput((s) => ({
+                      ...s,
+                      [`rename:${wl.id}`]: wl.mark
+                    }));
+                    setRenaming((r) => ({ ...r, [wl.id]: !r[wl.id] }));
+                  }}
                 >
                   RENAME
                 </button>
@@ -395,19 +442,20 @@ export default function ProfilePage() {
               <div style={{ display: "flex", gap: "0.4rem", marginBottom: "0.5rem" }}>
                 <input
                   className="pixel-input"
-                  defaultValue={wl.mark}
+                  value={stockInput[`rename:${wl.id}`] ?? wl.mark}
                   onChange={(e) =>
                     setStockInput((s) => ({
                       ...s,
                       [`rename:${wl.id}`]: e.target.value
                     }))
                   }
+                  onKeyDown={(e) => e.key === "Enter" && renameWatchlist(wl)}
                   style={{ fontSize: "0.5rem", padding: "0.4rem", flex: 1 }}
                 />
                 <button
                   className="pixel-btn"
                   style={{ fontSize: "0.5rem", padding: "0.4rem 0.6rem" }}
-                  onClick={() => renameWatchlist(wl.id)}
+                  onClick={() => renameWatchlist(wl)}
                 >
                   OK
                 </button>

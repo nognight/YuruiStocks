@@ -70,12 +70,12 @@ async function upsertOAuthAccount(
          access_token, refresh_token, token_expires_at, raw_profile)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
        ON CONFLICT(provider, provider_user_id) DO UPDATE SET
-         nickname = excluded.nickname,
-         avatar = excluded.avatar,
-         email = excluded.email,
-         access_token = excluded.access_token,
-         refresh_token = excluded.refresh_token,
-         token_expires_at = excluded.token_expires_at,
+         nickname = COALESCE(excluded.nickname, oauth_accounts.nickname),
+         avatar = COALESCE(excluded.avatar, oauth_accounts.avatar),
+         email = COALESCE(excluded.email, oauth_accounts.email),
+         access_token = COALESCE(excluded.access_token, oauth_accounts.access_token),
+         refresh_token = COALESCE(excluded.refresh_token, oauth_accounts.refresh_token),
+         token_expires_at = COALESCE(excluded.token_expires_at, oauth_accounts.token_expires_at),
          raw_profile = excluded.raw_profile,
          updated_at = datetime('now')`
     )
@@ -118,11 +118,29 @@ export async function findOrCreateUser(
   if (existing) {
     userId = existing;
     await upsertOAuthAccount(db, { userId, ...opts });
-  } else {
-    userId = uuidv7();
-    await insertUser(db, userId);
-    await upsertOAuthAccount(db, { userId, ...opts });
+    const persisted = await db
+      .prepare(
+        "SELECT nickname, avatar, email FROM oauth_accounts WHERE provider = ?1 AND provider_user_id = ?2 LIMIT 1"
+      )
+      .bind(opts.provider, opts.profile.providerUserId)
+      .first<{
+        nickname: string | null;
+        avatar: string | null;
+        email: string | null;
+      }>();
+    return {
+      id: userId,
+      provider: opts.provider,
+      providerUserId: opts.profile.providerUserId,
+      nickname: persisted?.nickname ?? opts.profile.nickname,
+      avatar: persisted?.avatar ?? opts.profile.avatar,
+      email: persisted?.email ?? opts.profile.email
+    };
   }
+
+  userId = uuidv7();
+  await insertUser(db, userId);
+  await upsertOAuthAccount(db, { userId, ...opts });
 
   return {
     id: userId,

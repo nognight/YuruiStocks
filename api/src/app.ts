@@ -15,7 +15,46 @@ const app = new Hono<{ Bindings: AuthEnv }>();
 const envMap = (env: AuthEnv) =>
   env as unknown as Record<string, string | undefined>;
 
-app.use("*", cors());
+app.use(
+  "*",
+  cors({
+    origin: (origin, c) => {
+      if (!origin) return "";
+      const env = envMap(c.env);
+      const allowed = new Set<string>([
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+      ]);
+      if (env.FRONTEND_URL) {
+        try {
+          allowed.add(new URL(env.FRONTEND_URL).origin);
+        } catch {
+          // ignore invalid FRONTEND_URL
+        }
+      }
+      if (env.CORS_ORIGINS) {
+        for (const entry of env.CORS_ORIGINS.split(",")) {
+          const trimmed = entry.trim();
+          if (!trimmed) continue;
+          try {
+            allowed.add(new URL(trimmed).origin);
+          } catch {
+            allowed.add(trimmed);
+          }
+        }
+      }
+      // If no explicit frontend origin is configured, echo the requesting
+      // origin so local dev and preview URLs work with credentials: "include".
+      if (!env.FRONTEND_URL && !env.CORS_ORIGINS) {
+        return origin;
+      }
+      return allowed.has(origin) ? origin : "";
+    },
+    credentials: true,
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["Content-Type", "Authorization"]
+  })
+);
 
 app.route("/api/auth", authRoutes());
 app.route("/api", profileRoutes());
@@ -31,6 +70,8 @@ app.get("/", (c) => {
       "/api/auth/login",
       "/api/auth/:provider",
       "/api/auth/:provider/callback",
+      "/api/auth/apple/callback",
+      "/api/auth/telegram",
       "/api/auth/me",
       "/api/auth/logout",
       "/api/watchlists",

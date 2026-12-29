@@ -31,13 +31,36 @@ export const PROVIDER_LABEL: Record<OAuthProvider, string> = {
   telegram: "Telegram"
 };
 
-/** True when the provider is configured (has at least a client id). */
+/** True when the provider has all required credentials configured. */
 export function isProviderConfigured(
   provider: OAuthProvider,
   env: Record<string, string | undefined>
 ): boolean {
-  const vars = PROVIDER_ENV[provider];
-  return Boolean(env[vars.clientId]);
+  switch (provider) {
+    case "google":
+      return Boolean(
+        env[PROVIDER_ENV.google.clientId] &&
+          env[PROVIDER_ENV.google.clientSecret]
+      );
+    case "apple":
+      return Boolean(
+        env[PROVIDER_ENV.apple.clientId] &&
+          (env[PROVIDER_ENV.apple.clientSecret] ||
+            (env[PROVIDER_ENV.apple.teamId] &&
+              env[PROVIDER_ENV.apple.keyId] &&
+              env[PROVIDER_ENV.apple.privateKey]))
+      );
+    case "wechat":
+      return Boolean(
+        env[PROVIDER_ENV.wechat.clientId] &&
+          env[PROVIDER_ENV.wechat.clientSecret]
+      );
+    case "telegram": {
+      const token = env[PROVIDER_ENV.telegram.clientSecret] ?? "";
+      const [botId, secretPart] = token.split(":");
+      return Boolean(botId && /^\d+$/.test(botId) && secretPart);
+    }
+  }
 }
 
 /**
@@ -87,13 +110,23 @@ export function readProviderConfig(
   provider: OAuthProvider,
   env: Record<string, string | undefined>
 ): OAuthProviderConfig {
+  if (provider === "telegram") {
+    const botToken = env[PROVIDER_ENV.telegram.clientSecret] ?? "";
+    // Never expose the full bot token as clientId; bot_id is only the numeric prefix.
+    const botId = botToken.includes(":") ? botToken.split(":")[0] : "";
+    return {
+      clientId: botId,
+      clientSecret: botToken
+    };
+  }
+
   const vars = PROVIDER_ENV[provider];
   const appleVars = vars as (typeof PROVIDER_ENV)["apple"];
   return {
     clientId: env[vars.clientId] ?? "",
     clientSecret: env[vars.clientSecret] ?? "",
-    teamId: env[appleVars.teamId],
-    keyId: env[appleVars.keyId],
-    privateKey: env[appleVars.privateKey]
+    teamId: appleVars.teamId ? env[appleVars.teamId] : undefined,
+    keyId: appleVars.keyId ? env[appleVars.keyId] : undefined,
+    privateKey: appleVars.privateKey ? env[appleVars.privateKey] : undefined
   };
 }

@@ -3,20 +3,20 @@ import { serve } from "@hono/node-server";
 import { config } from "./config.js";
 import app from "./app.js";
 import type { AuthEnv } from "./auth/types.js";
+import { createMemoryD1, createMemoryKV } from "./auth/memory.js";
 
 /**
  * Local Node dev server.
  *
- * OAuth endpoints require D1 (`DB`) and KV (`SESSIONS`) bindings that only
- * exist on Cloudflare Workers. For local development, run the API inside the
- * worker runtime with `npm run dev:worker` (wrangler dev), which supplies real
- * local D1/KV bindings. Here we still start the stock endpoints and log a note.
+ * Uses in-memory D1 and KV adapters so auth, sessions, watchlists, and
+ * settings work locally without crashing. For persistent local D1/KV
+ * matching production Cloudflare Workers, run `npm run dev:worker -w api`.
  */
 const localEnv: AuthEnv = {
-  // Stubs so the app can boot locally; auth calls will fail without real D1/KV.
-  DB: {} as D1Database,
-  SESSIONS: {} as KVNamespace
-} as AuthEnv;
+  ...(process.env as Record<string, string | undefined>),
+  DB: createMemoryD1(),
+  SESSIONS: createMemoryKV()
+} as unknown as AuthEnv;
 
 serve(
   {
@@ -27,7 +27,7 @@ serve(
     console.log(`🚀 YuruiStocks API listening on http://localhost:${info.port}`);
     console.log(`   LLM provider: ${config.llmProvider}`);
     console.log(
-      "   ℹ  OAuth login needs D1 + KV bindings — use `npm run dev:worker` (wrangler dev) locally."
+      "   ℹ  Using in-memory D1 + KV for local dev — use `npm run dev:worker` for persistent Cloudflare D1/KV."
     );
   }
 );

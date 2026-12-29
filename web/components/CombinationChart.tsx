@@ -76,7 +76,7 @@ export default function CombinationChart({
     const maxLen = Math.max(...data.map((s) => s.points.length), 1);
 
     const yTicks = Array.from({ length: 5 }, (_, i) => {
-      const v = lo + ((hi - lo) * i) / 4;
+      const v = hi - ((hi - lo) * i) / 4;
       return { y: pad.top + (innerH * i) / 4, label: v.toFixed(0) };
     });
 

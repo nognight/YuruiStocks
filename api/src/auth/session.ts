@@ -59,8 +59,9 @@ export function createSessionStore(
           if (new Date(parsed.expiresAt).getTime() > Date.now()) {
             return parsed;
           }
-          // Expired — clean up.
+          // Expired — clean up both KV and D1.
           await kv.delete(SESSION_PREFIX + sessionId);
+          await deleteSessionRow(db, sessionId);
           return null;
         } catch {
           // corrupt cache; fall through to DB
@@ -70,14 +71,16 @@ export function createSessionStore(
       // 2. DB fallback.
       const row = await loadSessionRow(db, sessionId);
       if (!row) return null;
-      if (new Date(row.expiresAt).getTime() <= Date.now()) {
+      const remainingMs = new Date(row.expiresAt).getTime() - Date.now();
+      if (remainingMs <= 0) {
         await deleteSessionRow(db, sessionId);
         return null;
       }
 
-      // 3. Re-hydrate the KV cache.
+      // 3. Re-hydrate the KV cache with remaining TTL (KV minimum is 60s).
+      const remainingSec = Math.max(60, Math.floor(remainingMs / 1000));
       await kv.put(SESSION_PREFIX + sessionId, JSON.stringify(row), {
-        expirationTtl: Math.floor(TTL_MS / 1000)
+        expirationTtl: remainingSec
       });
       return row;
     },
@@ -89,23 +92,51 @@ export function createSessionStore(
   };
 }
 
-/** Cookie helpers (HttpOnly, SameSite=Lax, 7-day lifetime). */
+/** Cookie helpers (HttpOnly, 7-day lifetime, cross-site aware). */
 export const SESSION_COOKIE = "yuruistocks_session";
 
-export function sessionCookieOptions(): {
+export function sessionCookieOptions(secure = true): {
   httpOnly: boolean;
   secure: boolean;
-  sameSite: "lax";
+  sameSite: "None" | "Lax";
   path: string;
   maxAge: number;
 } {
   return {
     httpOnly: true,
-    secure: true,
-    sameSite: "lax",
+    secure,
+    // Cross-site requests (e.g. Vercel frontend -> Cloudflare Workers API)
+    // require SameSite=None; Secure. Local HTTP dev uses SameSite=Lax.
+    sameSite: secure ? "None" : "Lax",
     path: "/",
     maxAge: Math.floor(TTL_MS / 1000)
   };
+}
+
+export function formatSessionCookie(token: string, secure = true): string {
+  const o = sessionCookieOptions(secure);
+  const parts = [
+    `${SESSION_COOKIE}=${token}`,
+    "HttpOnly",
+    `SameSite=${o.sameSite}`,
+    `Path=${o.path}`,
+    `Max-Age=${o.maxAge}`
+  ];
+  if (o.secure) parts.push("Secure");
+  return parts.join("; ");
+}
+
+export function formatClearSessionCookie(secure = true): string {
+  const o = sessionCookieOptions(secure);
+  const parts = [
+    `${SESSION_COOKIE}=`,
+    "HttpOnly",
+    `SameSite=${o.sameSite}`,
+    `Path=${o.path}`,
+    "Max-Age=0"
+  ];
+  if (o.secure) parts.push("Secure");
+  return parts.join("; ");
 }
 
 export function readSessionCookie(
