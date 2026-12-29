@@ -1,11 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { API_BASE_URL } from "../lib/api";
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:3001";
-
-interface AuthUser {
+export interface AuthUser {
   id: string;
   provider: string;
   providerUserId: string;
@@ -22,12 +20,30 @@ interface LoginResponse {
   error?: string;
 }
 
+interface AuthPanelProps {
+  onAuthChange?: (user: AuthUser | null) => void;
+}
+
+function decodeBase64Json(raw: string): Record<string, unknown> | null {
+  try {
+    const normalized = raw.replace(/-/g, "+").replace(/_/g, "/");
+    const pad =
+      normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+    const bin = atob(normalized + pad);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Pixel-styled OAuth2 login panel. Shows the available providers, the current
  * session user, and a logout button. Kept self-contained so it can be dropped
  * into any page that needs auth.
  */
-export default function AuthPanel() {
+export default function AuthPanel({ onAuthChange }: AuthPanelProps) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [providers, setProviders] = useState<
     NonNullable<LoginResponse["providers"]>
@@ -35,45 +51,102 @@ export default function AuthPanel() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const updateUser = useCallback(
+    (next: AuthUser | null) => {
+      setUser(next);
+      onAuthChange?.(next);
+    },
+    [onAuthChange]
+  );
+
   const refreshMe = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
         credentials: "include"
       });
       const data = await res.json();
-      if (data.authenticated) setUser(data.user);
-      else setUser(null);
+      if (data.authenticated) updateUser(data.user);
+      else updateUser(null);
     } catch {
-      setUser(null);
+      updateUser(null);
     }
-  }, []);
+  }, [updateUser]);
 
   useEffect(() => {
-    refreshMe();
-    fetch(`${API_BASE_URL}/api/auth/login`)
-      .then((r) => r.json())
-      .then((data: LoginResponse) => setProviders(data.providers || []))
-      .catch(() => setProviders([]));
-  }, [refreshMe]);
+    let active = true;
 
-  async function login(provider: string) {
+    async function init() {
+      const url = new URL(window.location.href);
+
+      // Surface any OAuth callback error returned by the API redirect.
+      const authError = url.searchParams.get("auth_error");
+      if (authError) {
+        setError(authError);
+        url.searchParams.delete("auth_error");
+        window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+      }
+
+      // Complete Telegram OAuth redirect (#tgAuthResult=<base64-json>).
+      const hash = window.location.hash;
+      if (hash.startsWith("#tgAuthResult=")) {
+        const encoded = hash.slice("#tgAuthResult=".length);
+        window.history.replaceState({}, "", url.pathname + url.search);
+        const payload = decodeBase64Json(decodeURIComponent(encoded));
+        if (payload) {
+          setLoading(true);
+          try {
+            const res = await fetch(`${API_BASE_URL}/api/auth/telegram`, {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!active) return;
+            if (res.ok && data.user) {
+              updateUser(data.user);
+            } else {
+              setError(data.error || "Telegram login verification failed");
+            }
+          } catch {
+            if (active) setError("Telegram login request failed.");
+          } finally {
+            if (active) setLoading(false);
+          }
+        } else {
+          setError("Invalid Telegram auth payload.");
+        }
+      } else {
+        await refreshMe();
+      }
+
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/auth/login`);
+        const data = (await res.json()) as LoginResponse;
+        if (active) setProviders(data.providers || []);
+      } catch {
+        if (active) setProviders([]);
+      }
+    }
+
+    init();
+    return () => {
+      active = false;
+    };
+  }, [refreshMe, updateUser]);
+
+  function login(provider: string) {
     setLoading(true);
     setError(null);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/auth/${provider}`);
-      const data = (await res.json()) as LoginResponse;
-      if (data.url) {
-        // Redirect the browser to the provider consent screen.
-        window.location.href = data.url;
-        return;
-      }
-      setError(data.error || "Unable to start login");
-    } catch (err) {
-      console.error(err);
-      setError("Login request failed. Is the API running?");
-    } finally {
-      setLoading(false);
-    }
+    const returnUrl = new URL(window.location.href);
+    returnUrl.searchParams.delete("auth_error");
+    returnUrl.hash = "";
+    // Top-level navigation sets the oauth_state cookie first-party on the API
+    // origin and redirects straight to the OAuth provider consent screen.
+    const startUrl = new URL(`${API_BASE_URL}/api/auth/${provider}`);
+    startUrl.searchParams.set("redirect", "1");
+    startUrl.searchParams.set("returnTo", returnUrl.toString());
+    window.location.href = startUrl.toString();
   }
 
   async function logout() {
@@ -83,7 +156,7 @@ export default function AuthPanel() {
         method: "POST",
         credentials: "include"
       });
-      setUser(null);
+      updateUser(null);
     } catch {
       setError("Logout failed");
     } finally {

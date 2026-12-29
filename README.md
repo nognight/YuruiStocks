@@ -237,7 +237,7 @@ npx wrangler kv namespace create SESSIONS
 npx wrangler d1 execute yuruistocks-db --remote --file=./db/schema.sql
 ```
 
-Set the OAuth credentials as Worker secrets/vars (see `api/.env.example`):
+Set the OAuth credentials as Worker secrets/vars (see `api/.env.example`), and set `FRONTEND_URL` in `api/wrangler.toml` so OAuth callbacks redirect back to your web app with credentialed CORS enabled:
 
 ```bash
 npx wrangler secret put OAUTH_GOOGLE_CLIENT_ID
@@ -250,11 +250,13 @@ npx wrangler secret put OAUTH_GOOGLE_CLIENT_SECRET
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | GET    | `/api/auth/login` | Lists configured providers |
-| GET    | `/api/auth/:provider` | Starts the OAuth2 authorization-code flow (returns redirect URL) |
-| GET    | `/api/auth/:provider/callback` | OAuth2 callback; exchanges code, creates session |
-| POST   | `/api/auth/telegram` | Telegram login widget callback (signed payload) |
+| GET    | `/api/auth/:provider` | Starts the OAuth2 flow (returns `{ url }` JSON, or redirects with `?redirect=1`) |
+| GET    | `/api/auth/:provider/callback` | OAuth2 callback (Google / WeChat); exchanges code, creates session, redirects to `FRONTEND_URL` |
+| POST   | `/api/auth/apple/callback` | Apple Sign In `form_post` callback; exchanges code using ES256 client secret JWT |
+| POST   | `/api/auth/telegram` | Telegram login widget / `#tgAuthResult` callback (signed JSON or form payload) |
+| GET    | `/api/auth/telegram/callback` | Telegram login widget `data-auth-url` GET callback |
 | GET    | `/api/auth/me` | Returns the current session user (or `authenticated:false`) |
-| POST   | `/api/auth/logout` | Destroys the current session |
+| POST   | `/api/auth/logout` | Destroys the current session and clears the session cookie |
 
 > 💡 The web dashboard renders a login panel (Google/Apple/WeChat/Telegram buttons + session status) at the top of the page.
 
@@ -317,6 +319,35 @@ Example response:
   "changePercent": 0.68
 }
 ```
+
+## ✅ TODO / Deployment Checklist
+
+Before using OAuth login, watchlists, and AI analysis in production, complete the following setup steps:
+
+### 1. Cloudflare Workers (API)
+- [ ] Set `FRONTEND_URL` in `api/wrangler.toml` to your deployed Vercel web URL (e.g. `https://<your-app>.vercel.app`) so OAuth callbacks redirect back to the UI and credentialed CORS allows session cookies. Optionally set `CORS_ORIGINS` for extra preview domains.
+- [ ] Apply the D1 database schema to the remote database:
+  ```bash
+  npx wrangler d1 execute yuruistocks-db --remote --file=./api/db/schema.sql
+  ```
+- [ ] Set the NVIDIA NIM secret for AI stock analysis:
+  ```bash
+  npx wrangler secret put NVIDIA_API_KEY --name yuruistocks-api
+  ```
+- [ ] Configure at least one OAuth provider (non-secret IDs in `api/wrangler.toml` `[vars]`, secrets via `wrangler secret put`):
+  - **Google**: `OAUTH_GOOGLE_CLIENT_ID`, secret `OAUTH_GOOGLE_CLIENT_SECRET`, redirect URI `https://yuruistocks-api.nognight.workers.dev/api/auth/google/callback`
+  - **Apple**: `OAUTH_APPLE_CLIENT_ID`, `OAUTH_APPLE_TEAM_ID`, `OAUTH_APPLE_KEY_ID`, secret `OAUTH_APPLE_PRIVATE_KEY` (PKCS#8 PEM) or `OAUTH_APPLE_CLIENT_SECRET`, Return URL `https://yuruistocks-api.nognight.workers.dev/api/auth/apple/callback`
+  - **WeChat**: `OAUTH_WECHAT_APP_ID`, secret `OAUTH_WECHAT_APP_SECRET`, callback domain pointing to `/api/auth/wechat/callback`
+  - **Telegram**: secret `OAUTH_TELEGRAM_BOT_TOKEN`, and run `/setdomain` in `@BotFather` set to your `FRONTEND_URL` domain
+- [ ] Redeploy the Worker (`npm run deploy --workspace=api`).
+
+### 2. Vercel (Web)
+- [ ] Ensure `NEXT_PUBLIC_API_BASE_URL` is set to your Cloudflare Worker URL (`https://yuruistocks-api.nognight.workers.dev`) in Vercel project settings and redeploy.
+
+### 3. Optional / Future Improvements
+- [ ] Configure ESLint for the `web/` workspace (`npm run lint --workspace=web`).
+- [ ] Add multi-provider account linking for already signed-in users.
+- [ ] Add more advanced technical indicators (e.g. MA, RSI, MACD) to the charts.
 
 ## 🗺️ Roadmap
 

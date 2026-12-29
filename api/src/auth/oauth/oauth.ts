@@ -4,10 +4,7 @@ import type {
   OAuthProviderConfig,
   OAuthTokens
 } from "../types.js";
-import {
-  getProviderEndpoints,
-  readProviderConfig
-} from "./providers.js";
+import { getProviderEndpoints } from "./providers.js";
 
 /**
  * OAuth2 authorization-code flow helpers, plus provider-specific adapters
@@ -20,9 +17,11 @@ export function buildAuthorizeUrl(opts: {
   config: OAuthProviderConfig;
   redirectUri: string;
   state: string;
+  returnTo?: string;
 }): string {
-  const { provider, config, redirectUri, state } = opts;
+  const { provider, config, redirectUri, state, returnTo } = opts;
   const ep = getProviderEndpoints(provider);
+  const authorizeUrl = config.authorizeUrl || ep.authorizeUrl;
   const params = new URLSearchParams({
     client_id: config.clientId,
     redirect_uri: redirectUri,
@@ -35,12 +34,12 @@ export function buildAuthorizeUrl(opts: {
     case "google":
       params.set("access_type", "online");
       params.set("prompt", "select_account");
-      return `${ep.authorizeUrl}?${params.toString()}`;
+      return `${authorizeUrl}?${params.toString()}`;
     case "apple":
       params.set("response_mode", "form_post");
       params.set("scope", "name email");
-      return `${ep.authorizeUrl}?${params.toString()}`;
-    case "wechat":
+      return `${authorizeUrl}?${params.toString()}`;
+    case "wechat": {
       // WeChat Web OAuth uses different param names.
       const wechat = new URLSearchParams({
         appid: config.clientId,
@@ -49,15 +48,21 @@ export function buildAuthorizeUrl(opts: {
         scope: "snsapi_login",
         state
       });
-      return `${ep.authorizeUrl}?${wechat.toString()}#wechat_redirect`;
-    case "telegram":
-      // Telegram login is handled via the widget; return the widget auth URL.
-      return `https://oauth.telegram.org/auth?${new URLSearchParams({
-        bot_id: config.clientId,
-        origin: new URL(redirectUri).origin,
-        redirect_uri: redirectUri,
-        request_access: "write"
+      return `${authorizeUrl}?${wechat.toString()}#wechat_redirect`;
+    }
+    case "telegram": {
+      // Telegram login uses only the numeric bot_id prefix, never the full bot token.
+      const rawId = config.clientId || config.clientSecret || "";
+      const botId = rawId.includes(":") ? rawId.split(":")[0] : rawId;
+      const target = returnTo || redirectUri;
+      return `${authorizeUrl}?${new URLSearchParams({
+        bot_id: botId,
+        origin: new URL(target).origin,
+        embed: "0",
+        request_access: "write",
+        return_to: target
       }).toString()}`;
+    }
   }
 }
 
@@ -73,37 +78,52 @@ export async function exchangeCodeForTokens(opts: {
 }): Promise<OAuthTokens> {
   const { provider, config, code, redirectUri } = opts;
   const ep = getProviderEndpoints(provider);
+  const tokenUrl = config.tokenUrl || ep.tokenUrl;
 
   if (provider === "telegram") {
     // Telegram never issues an authorization code; tokens are empty here.
     throw new Error("Telegram login does not use the authorization-code flow");
   }
 
-  const body = new URLSearchParams({
-    client_id: config.clientId,
-    redirect_uri: redirectUri,
-    code,
-    grant_type: "authorization_code"
-  });
-
+  let resp: Response;
   if (provider === "wechat") {
-    // WeChat Web uses appid / secret param names.
-    body.set("appid", config.clientId);
-    body.delete("client_id");
+    // WeChat Open Platform uses GET with appid/secret query parameters.
+    const query = new URLSearchParams({
+      appid: config.clientId,
+      secret: config.clientSecret,
+      code,
+      grant_type: "authorization_code"
+    });
+    resp = await fetch(`${tokenUrl}?${query.toString()}`);
   } else {
-    body.set("client_secret", config.clientSecret);
-  }
+    const body = new URLSearchParams({
+      client_id: config.clientId,
+      redirect_uri: redirectUri,
+      code,
+      grant_type: "authorization_code"
+    });
 
-  // Apple requires a signed JWT client secret instead of the plain secret.
-  if (provider === "apple") {
-    body.set("client_secret", await appleClientSecret(config));
-  }
+    if (provider === "apple") {
+      // Apple requires a signed ES256 JWT client secret (or a pre-signed client_secret).
+      if (config.privateKey) {
+        body.set("client_secret", await appleClientSecret(config));
+      } else if (config.clientSecret) {
+        body.set("client_secret", config.clientSecret);
+      } else {
+        throw new Error(
+          "Apple Sign In requires OAUTH_APPLE_PRIVATE_KEY (with TEAM_ID and KEY_ID) or OAUTH_APPLE_CLIENT_SECRET"
+        );
+      }
+    } else {
+      body.set("client_secret", config.clientSecret);
+    }
 
-  const resp = await fetch(ep.tokenUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: body.toString()
-  });
+    resp = await fetch(tokenUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: body.toString()
+    });
+  }
 
   if (!resp.ok) {
     const text = await resp.text();
@@ -111,6 +131,17 @@ export async function exchangeCodeForTokens(opts: {
   }
 
   const data = (await resp.json()) as Record<string, unknown>;
+  if (provider === "wechat" && data.errcode && Number(data.errcode) !== 0) {
+    throw new Error(
+      `WeChat token exchange failed (${data.errcode}): ${String(data.errmsg ?? "unknown error")}`
+    );
+  }
+  if (data.error) {
+    throw new Error(
+      `Token exchange error (${String(data.error)}): ${String(data.error_description ?? "")}`
+    );
+  }
+
   return {
     accessToken: String(data.access_token ?? ""),
     refreshToken: data.refresh_token ? String(data.refresh_token) : undefined,
@@ -145,8 +176,12 @@ async function googleProfile(tokens: OAuthTokens): Promise<OAuthProfile> {
   });
   if (!resp.ok) throw new Error(`Google profile failed (${resp.status})`);
   const data = (await resp.json()) as Record<string, unknown>;
+  const providerUserId = String(data.sub ?? "");
+  if (!providerUserId) {
+    throw new Error("Google profile response is missing sub");
+  }
   return {
-    providerUserId: String(data.sub ?? ""),
+    providerUserId,
     nickname: (data.name as string) || (data.given_name as string) || undefined,
     email: data.email as string | undefined,
     avatar: (data.picture as string) || undefined,
@@ -165,27 +200,38 @@ async function appleProfile(tokens: OAuthTokens): Promise<OAuthProfile> {
     const payload = idToken.split(".")[1];
     if (payload) {
       try {
-        claims = JSON.parse(
-          atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
-        ) as Record<string, unknown>;
+        claims = decodeBase64UrlJson(payload);
       } catch {
         claims = {};
       }
     }
   }
-  const rawUser =
-    typeof tokens.raw?.user === "string"
-      ? JSON.parse(tokens.raw.user)
-      : (tokens.raw?.user as Record<string, unknown> | undefined);
+
+  let rawUser: Record<string, unknown> | undefined;
+  if (typeof tokens.raw?.user === "string") {
+    try {
+      rawUser = JSON.parse(tokens.raw.user) as Record<string, unknown>;
+    } catch {
+      rawUser = undefined;
+    }
+  } else if (tokens.raw?.user && typeof tokens.raw.user === "object") {
+    rawUser = tokens.raw.user as Record<string, unknown>;
+  }
+
   const nameObj = (rawUser?.name ?? {}) as Record<string, string>;
   const nickname = [nameObj.firstName, nameObj.lastName]
     .filter(Boolean)
     .join(" ");
+  const providerUserId = String(claims.sub ?? tokens.raw?.sub ?? "");
+  if (!providerUserId) {
+    throw new Error("Apple profile is missing sub claim");
+  }
 
   return {
-    providerUserId: String(claims.sub ?? tokens.raw?.sub ?? ""),
+    providerUserId,
     nickname: nickname || (claims.name as string) || undefined,
-    email: (claims.email as string) || undefined,
+    email:
+      (claims.email as string) || (rawUser?.email as string) || undefined,
     raw: { ...(tokens.raw ?? {}), claims }
   };
 }
@@ -201,8 +247,17 @@ async function wechatProfile(tokens: OAuthTokens): Promise<OAuthProfile> {
   const resp = await fetch(url);
   if (!resp.ok) throw new Error(`WeChat profile failed (${resp.status})`);
   const data = (await resp.json()) as Record<string, unknown>;
+  if (data.errcode && Number(data.errcode) !== 0) {
+    throw new Error(
+      `WeChat profile failed (${data.errcode}): ${String(data.errmsg ?? "unknown error")}`
+    );
+  }
+  const providerUserId = String(data.unionid ?? data.openid ?? openid);
+  if (!providerUserId) {
+    throw new Error("WeChat profile is missing openid");
+  }
   return {
-    providerUserId: String(data.openid ?? openid),
+    providerUserId,
     nickname: (data.nickname as string) || undefined,
     avatar: (data.headimgurl as string) || undefined,
     raw: data
@@ -213,9 +268,13 @@ async function telegramProfile(tokens: OAuthTokens): Promise<OAuthProfile> {
   // Telegram login widget verification is done in verifyTelegramWidget before
   // we get here; the profile is carried in the raw token response.
   const raw = (tokens.raw ?? {}) as Record<string, unknown>;
+  const nickname =
+    [raw.first_name, raw.last_name].filter(Boolean).join(" ") ||
+    (raw.username as string) ||
+    undefined;
   return {
     providerUserId: String(raw.id ?? ""),
-    nickname: (raw.first_name as string) || undefined,
+    nickname,
     avatar: (raw.photo_url as string) || undefined,
     raw
   };
@@ -231,28 +290,24 @@ export async function verifyTelegramWidget(opts: {
   fields: Record<string, string>;
 }): Promise<OAuthProfile> {
   const { config, fields } = opts;
-  const secret = config.clientSecret || config.clientId;
+  const secret = config.clientSecret;
   if (!secret) throw new Error("Telegram bot token is not configured");
+  if (!fields.id || !fields.hash || !fields.auth_date) {
+    throw new Error("Telegram login payload is missing required fields");
+  }
 
   const dataCheckString = Object.keys(fields)
-    .filter((k) => k !== "hash")
+    .filter((k) => k !== "hash" && fields[k] !== undefined && fields[k] !== "")
     .sort()
     .map((k) => `${k}=${fields[k]}`)
     .join("\n");
 
   const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    "HMAC",
-    false,
-    ["sign"]
-  );
   const keyDigest = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
   const signKey = await crypto.subtle.importKey(
     "raw",
     keyDigest,
-    "HMAC",
+    { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
   );
@@ -265,34 +320,51 @@ export async function verifyTelegramWidget(opts: {
     b.toString(16).padStart(2, "0")
   ).join("");
 
-  if (sigHex !== fields.hash) {
+  if (!timingSafeEqual(sigHex, fields.hash.toLowerCase())) {
     throw new Error("Telegram login verification failed (hash mismatch)");
   }
 
-  // Reject stale auth (older than 5 minutes).
-  const authDate = Number(fields.auth_date || 0) * 1000;
-  if (Date.now() - authDate > 5 * 60 * 1000) {
+  // Reject stale (> 5 minutes) or future (> 1 minute) auth_date.
+  const authDateSec = Number(fields.auth_date);
+  if (!Number.isFinite(authDateSec) || authDateSec <= 0) {
+    throw new Error("Telegram login has invalid auth_date");
+  }
+  const ageMs = Date.now() - authDateSec * 1000;
+  if (ageMs > 5 * 60 * 1000 || ageMs < -60 * 1000) {
     throw new Error("Telegram login expired");
   }
 
+  const nickname =
+    [fields.first_name, fields.last_name].filter(Boolean).join(" ") ||
+    fields.username ||
+    undefined;
+
   return {
-    providerUserId: fields.id || "",
-    nickname: fields.first_name || fields.username,
-    avatar: fields.photo_url,
+    providerUserId: String(fields.id),
+    nickname,
+    avatar: fields.photo_url || undefined,
     raw: fields
   };
 }
 
 /**
- * Builds the Apple client secret JWT (ES256) required for the token exchange.
- * A real implementation would sign with the private key from env; here we
- * produce the header/payload structure and note where signing keys go.
+ * Builds and signs the Apple client secret JWT (ES256) required for the token
+ * exchange using the PKCS#8 P-256 private key from OAUTH_APPLE_PRIVATE_KEY.
  */
-async function appleClientSecret(config: OAuthProviderConfig): Promise<string> {
+export async function appleClientSecret(
+  config: OAuthProviderConfig
+): Promise<string> {
   const privateKey = config.privateKey || "";
   const teamId = config.teamId || "";
+  const keyId = config.keyId || "";
+  if (!privateKey || !teamId || !keyId || !config.clientId) {
+    throw new Error(
+      "Apple client secret requires OAUTH_APPLE_CLIENT_ID, OAUTH_APPLE_TEAM_ID, OAUTH_APPLE_KEY_ID and OAUTH_APPLE_PRIVATE_KEY"
+    );
+  }
+
   const now = Math.floor(Date.now() / 1000);
-  const header = { alg: "ES256", kid: config.keyId || "" };
+  const header = { alg: "ES256", kid: keyId };
   const payload = {
     iss: teamId,
     iat: now,
@@ -301,43 +373,67 @@ async function appleClientSecret(config: OAuthProviderConfig): Promise<string> {
     sub: config.clientId
   };
 
-  const encode = (obj: unknown) =>
-    btoa(JSON.stringify(obj)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-  const signingInput = `${encode(header)}.${encode(payload)}`;
-
-  if (!privateKey) {
-    // Without a configured private key we cannot sign. Return the unsigned
-    // input so integration tests can see the structure; production must set
-    // OAUTH_APPLE_KEY_ID, OAUTH_APPLE_TEAM_ID and OAUTH_APPLE_PRIVATE_KEY.
-    return `${signingInput}.${btoa("").replace(/=+$/, "")}`;
-  }
-
+  const signingInput = `${encodeBase64UrlJson(header)}.${encodeBase64UrlJson(payload)}`;
   const key = await crypto.subtle.importKey(
     "pkcs8",
-    base64ToArrayBuffer(privateKey),
+    pemToArrayBuffer(privateKey),
     { name: "ECDSA", namedCurve: "P-256" },
     false,
     ["sign"]
   );
+  // Web Crypto ECDSA produces a raw IEEE P1363 signature (r || s, 64 bytes),
+  // which is already the exact JOSE/ES256 signature format.
   const sig = await crypto.subtle.sign(
     { name: "ECDSA", hash: "SHA-256" },
     key,
     new TextEncoder().encode(signingInput)
   );
-  // Convert DER to JOSE (r||s, 32 bytes each).
-  const raw = new Uint8Array(sig);
-  const sigJose = btoa(
-    String.fromCharCode(...raw)
-  )
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
+  const sigJose = bytesToBase64Url(new Uint8Array(sig));
   return `${signingInput}.${sigJose}`;
 }
 
-function base64ToArrayBuffer(b64: string): ArrayBuffer {
-  const bin = atob(b64.replace(/-/g, "+").replace(/_/g, "/"));
+function encodeBase64UrlJson(obj: unknown): string {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  return bytesToBase64Url(bytes);
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> {
+  const base64 = segment.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = base64.length % 4 === 0 ? "" : "=".repeat(4 - (base64.length % 4));
+  const bin = atob(base64 + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const json = new TextDecoder().decode(bytes);
+  return JSON.parse(json) as Record<string, unknown>;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function pemToArrayBuffer(pemOrBase64: string): ArrayBuffer {
+  const normalized = pemOrBase64
+    .replace(/\\n/g, "\n")
+    .replace(/-----BEGIN [A-Z0-9 ]+-----/g, "")
+    .replace(/-----END [A-Z0-9 ]+-----/g, "")
+    .replace(/\s+/g, "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const pad =
+    normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  const bin = atob(normalized + pad);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return bytes.buffer;
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
 }

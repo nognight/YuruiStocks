@@ -10,70 +10,59 @@
 
 const HEX = "0123456789abcdef";
 
-function toHex(value: number, bytes: number): string {
-  let out = "";
-  for (let i = bytes - 1; i >= 0; i--) {
-    out += HEX[(value >> (i * 4)) & 0xf];
-  }
-  return out;
-}
-
 function randomBytes(count: number): Uint8Array {
   const bytes = new Uint8Array(count);
   crypto.getRandomValues(bytes);
   return bytes;
 }
 
+function bytesToHex(bytes: Uint8Array, start: number, end: number): string {
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const b = bytes[i];
+    out += HEX[(b >> 4) & 0xf] + HEX[b & 0xf];
+  }
+  return out;
+}
+
 /**
- * Generates a UUID v7 string in the canonical 8-4-4-4-12 form.
+ * Generates a UUID v7 string in the canonical 8-4-4-4-12 form (RFC 9562).
  *
  * Layout:
  *   bit 0-47   : Unix timestamp (ms)
  *   bit 48-51  : version (7)
- *   bit 52-63  : rand_a
- *   bit 64-69  : variant (10)
- *   bit 70-127 : rand_b
+ *   bit 52-63  : rand_a (12 bits)
+ *   bit 64-65  : variant (10)
+ *   bit 66-127 : rand_b (62 bits)
  */
 export function uuidv7(): string {
   const ts = Date.now();
+  const bytes = randomBytes(16);
 
-  // 48-bit timestamp -> 6 bytes
-  const tsBytes = new Uint8Array(6);
-  new DataView(tsBytes.buffer).setUint32(0, Math.floor(ts / 2 ** 16));
-  new DataView(tsBytes.buffer).setUint16(4, ts & 0xffff);
+  // 48-bit big-endian Unix timestamp in milliseconds
+  bytes[0] = Math.floor(ts / 2 ** 40) & 0xff;
+  bytes[1] = Math.floor(ts / 2 ** 32) & 0xff;
+  bytes[2] = Math.floor(ts / 2 ** 24) & 0xff;
+  bytes[3] = Math.floor(ts / 2 ** 16) & 0xff;
+  bytes[4] = Math.floor(ts / 2 ** 8) & 0xff;
+  bytes[5] = ts & 0xff;
 
-  // 10 bits rand_a
-  const randA = randomBytes(2);
-  const randAByte = randA[1];
+  // Set version to 7 (0111xxxx)
+  bytes[6] = (bytes[6] & 0x0f) | 0x70;
+  // Set RFC 4122/9562 variant (10xxxxxx)
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
 
-  // 62 bits rand_b
-  const randB = randomBytes(8);
-
-  const hex =
-    toHex(tsBytes[0], 2) +
-    toHex(tsBytes[1], 2) +
-    toHex(tsBytes[2], 2) +
-    toHex(tsBytes[3], 2) +
+  return (
+    bytesToHex(bytes, 0, 4) +
     "-" +
-    toHex(tsBytes[4], 2) +
-    toHex(tsBytes[5], 2) +
+    bytesToHex(bytes, 4, 6) +
     "-" +
-    "7" +
-    toHex(randA[0] & 0x0f, 1) +
+    bytesToHex(bytes, 6, 8) +
     "-" +
-    "8" +
-    toHex(randAByte & 0x3f, 1) +
+    bytesToHex(bytes, 8, 10) +
     "-" +
-    toHex(randB[0], 2) +
-    toHex(randB[1], 2) +
-    toHex(randB[2], 2) +
-    toHex(randB[3], 2) +
-    toHex(randB[4], 2) +
-    toHex(randB[5], 2) +
-    toHex(randB[6], 2) +
-    toHex(randB[7], 2);
-
-  return hex.toLowerCase();
+    bytesToHex(bytes, 10, 16)
+  );
 }
 
 /** Generates a cryptographically random opaque session token. */
